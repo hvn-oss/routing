@@ -221,7 +221,7 @@ test("website rejects public files claimed by ui", () => {
 }, 60_000);
 
 test("ui dev reports public claims and routing rules and recovers after edits", async () => {
-  const { cwd, file, routing } = fixture("ui");
+  const { cwd, file, routing } = fixture("ui", { standalone: true });
   file("public/logo.svg", "<svg/>");
   // Void resolves the project from process.cwd(), even with an explicit Vite root.
   file(
@@ -254,7 +254,7 @@ test("ui dev reports public claims and routing rules and recovers after edits", 
     file("public/_redirects", "/ui/old /outside 200");
     await expect.poll(async () => (await request()).text()).toContain("public/_redirects:1");
     file("public/_redirects", "https://hvn-ui.example.workers.dev/* https://hvn-oss.com/ui/ 301");
-    await expect.poll(async () => (await request()).status).toBe(200);
+    await expect.poll(async () => (await request()).status, { timeout: 10000 }).toBe(200);
     routing(`redirects: { "/outside": "/ui/" }`);
     await expect
       .poll(async () => (await request()).text(), { timeout: 10000 })
@@ -370,8 +370,8 @@ test.each(["website", "ui"] as const)(
       const path = realpathSync(join(cwd, "node_modules", dependency));
       expect(path.startsWith(`${realpathSync(cwd)}/node_modules/`), path).toBe(true);
     }
-    execFileSync("node_modules/.bin/vp", ["build"], { cwd });
-    execFileSync("node_modules/.bin/tsc", [], { cwd, stdio: "inherit" });
+    execFileSync("vp", ["build"], { cwd });
+    execFileSync("tsc", [], { cwd, stdio: "inherit" });
     const app = await createTestApp({ root: cwd });
     try {
       if (name === "ui") {

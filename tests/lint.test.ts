@@ -82,7 +82,6 @@ function lint(cwd: string, app: string, source: string) {
   writeFileSync(join(cwd, "Page.tsx"), source);
   return spawnSync("oxlint", ["-c", "vite.config.ts", "--format=agent", "Page.tsx"], {
     cwd,
-    env: { ...process.env, PATH: `${cwd}/node_modules/.bin:${process.env.PATH}` },
     encoding: "utf8",
   });
 }

@@ -176,8 +176,7 @@ To check release metadata, substitute the published version:
 package=@hvn-oss/routing@0.1.0
 npm view "$package" version dist.integrity dist.attestations
 tarball=$(npm pack "$package" --silent)
-PACKED_TARBALL="$PWD/$tarball" pnpm exec vp test run tests/index.test.ts tests/lint.test.ts \
-  -t 'clean consumer|serves its typed page|checks only static Void visits|bare UI namespace'
+npm_config_offline=true PACKED_TARBALL="$PWD/$tarball" pnpm exec vp test run tests/index.test.ts tests/lint.test.ts
 ```
 
 Open the provenance link on the npm version page. Match the source commit
