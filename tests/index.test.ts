@@ -1,9 +1,9 @@
-import { execFileSync, fork, spawnSync } from "node:child_process";
+import { execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createTestApp } from "void/testing";
-import { expect, test } from "vite-plus/test";
+import { expect, onTestFinished, test, vi } from "vite-plus/test";
 import { consumer } from "./consumer.ts";
 
 test("a clean consumer selects a registered Worker by typed identity", () => {
@@ -317,3 +317,97 @@ test.each(["website", "ui"] as const)(
   },
   60_000,
 );
+const component = "export default function Page() { return null; }";
+
+test("website builds fail explicitly without the supported Void page adapter", () => {
+  const { cwd, file } = fixture("website");
+  file(
+    "vite.config.ts",
+    `import { app } from "./app";
+    export default { plugins: [app.plugin] };`,
+  );
+  file("index.html", "<title>Website</title>");
+  const build = spawnSync("vp", ["build"], { cwd, encoding: "utf8" });
+  expect(build.status).toBe(1);
+  expect(build.stderr).toContain("website");
+  expect(build.stderr).toContain("Void page discovery");
+  expect(build.stderr).toContain("voidReact()");
+}, 60_000);
+
+test.each([
+  { name: "website", page: "/", conflict: "ui/detail", owned: "uikit" },
+  { name: "ui", page: "/ui/", conflict: "about", owned: "ui/about" },
+] as const)(
+  "$name updates page diagnostics on a running dev server",
+  async ({ name, conflict, owned }) => {
+    const { cwd, file } = fixture(name);
+    const source = `pages/${conflict}.dev.tsx`;
+    file(source, component);
+    file(`pages/${conflict}.prod.tsx`, component);
+    const server = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+    import { createServer } from "vite";
+    const server = await createServer({ server: { port: 0 } });
+    await server.listen();
+    console.log("server started");
+  `,
+      ],
+      { cwd },
+    );
+    onTestFinished(() => {
+      server.kill();
+    });
+    let output = "";
+    for (const pipe of [server.stdout, server.stderr]) {
+      pipe.on("data", (chunk) => {
+        output += chunk;
+      });
+    }
+    async function feedback(...messages: string[]) {
+      await vi.waitFor(
+        () => {
+          for (const message of messages) expect(output).toContain(message);
+        },
+        { timeout: 10_000 },
+      );
+      output = "";
+    }
+    await feedback("server started", source, "owned by");
+    renameSync(join(cwd, source), join(cwd, `pages/${owned}.tsx`));
+    await feedback("Page ownership restored");
+    file(source, component);
+    await feedback(source, "owned by");
+    file(source, `${component}\n`);
+    await feedback(source, "owned by");
+    rmSync(join(cwd, source));
+    await feedback("Page ownership restored");
+  },
+  60_000,
+);
+
+test.each([
+  { name: "website", page: "/", conflict: "ui/index", path: "/ui/", owner: "ui" },
+  { name: "ui", page: "/ui/", conflict: "about", path: "/about/", owner: "website" },
+] as const)(
+  "$name blocks misplaced pages and builds after correction",
+  ({ name, conflict, path, owner }) => {
+    const { cwd, file } = fixture(name);
+    const source = `pages/${conflict}.prod.tsx`;
+    file(source, component);
+    const build = spawnSync("vp", ["build"], { cwd, encoding: "utf8" });
+    expect(build.status).toBe(1);
+    for (const detail of [source, path, name, `owned by ${owner}`, "Move"]) {
+      expect(build.stderr).toContain(detail);
+    }
+    rmSync(join(cwd, source));
+    file(`pages/${conflict}.dev.tsx`, component);
+    file(name === "website" ? "pages/uikit.tsx" : "pages/ui/about.tsx", component);
+    execFileSync("vp", ["build"], { cwd });
+  },
+  60_000,
+);
+

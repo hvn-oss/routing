@@ -1,6 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
+import { checkProductionPages, watchPages } from "./pages.ts";
 import { type Application, assetsDirectory, ownerOf, registry } from "./registry.ts";
 
 const directives = new Set(["_headers", "_redirects", ".assetsignore"]);
@@ -33,7 +34,7 @@ function directoryError(
   }
 }
 
-export function assetPlugin(name: Application): Plugin {
+export function routingPlugin(name: Application): Plugin {
   const assetsDir = clientDirectory(name);
   return {
     name: "@hvn-oss/routing",
@@ -68,7 +69,8 @@ export function assetPlugin(name: Application): Plugin {
       const error = directoryError(name, root, clientRoot, metadata);
       if (error) this.error(error);
     },
-    configureServer({ config, middlewares, watcher, ws }) {
+    async configureServer({ config, middlewares, watcher, ws }) {
+      await watchPages(name, config, watcher);
       if (!config.publicDir) return;
       let error: string | undefined;
       function refresh() {
@@ -123,6 +125,7 @@ export function assetPlugin(name: Application): Plugin {
         const error = directoryError(name, config.root, config.publicDir);
         if (error) throw new Error(error);
       }
+      if (config.command === "build") return checkProductionPages(name, config);
     },
   };
 }
