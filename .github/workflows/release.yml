@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, closed]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    if: github.event.action != 'closed' || github.event.pull_request.merged
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.changesets.outputs.pending }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.31.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run check
+      - run: pnpm run typecheck
+      - run: pnpm run build
+      - name: Exercise the release tarball
+        run: |
+          tarball=$(npm pack --silent)
+          PACKED_TARBALL="$PWD/$tarball" pnpm exec vp test run
+      - id: changesets
+        run: echo "pending=${{ hashFiles('.changeset/*.md', '!.changeset/README.md') != '' }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: github.event.action == 'closed'
+        with:
+          name: package
+          path: hvn-oss-routing-*.tgz
+          if-no-files-found: error
+
+  version:
+    needs: validate
+    if: github.event_name == 'push' && needs.validate.outputs.version == 'true'
+    concurrency: version-main
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: npm install --global pnpm@12.31.0
+      - run: pnpm install --frozen-lockfile
+      - uses: changesets/action/version@c47fa68bd43bb8ae0bae7e558622593deebf5955 # v2.0.0-next.3
+        with:
+          pr-title: "ci: Version packages"
+          commit-message: "ci: Version packages"
+          commit-mode: github-api
+
+  publish:
+    needs: validate
+    if: >-
+      github.event.action == 'closed' &&
+      github.event.pull_request.merged &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'changeset-release/main' &&
+      github.event.pull_request.user.login == 'github-actions[bot]' &&
+      needs.validate.outputs.version == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: package
+      - run: npm publish ./hvn-oss-routing-*.tgz --access public --provenance --ignore-scripts

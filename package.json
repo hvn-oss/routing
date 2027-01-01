@@ -1,24 +1,27 @@
 {
-  "name": "routing",
+  "name": "@hvn-oss/routing",
   "version": "0.0.0",
-  "description": "A starter for creating a TypeScript package.",
-  "homepage": "https://github.com/author/library#readme",
+  "description": "Distribution verification for the hvn-oss.com routing package.",
+  "homepage": "https://github.com/hvn-oss/routing#readme",
   "bugs": {
-    "url": "https://github.com/author/library/issues"
+    "url": "https://github.com/hvn-oss/routing/issues"
   },
   "license": "MIT",
-  "author": "Author Name <author.name@mail.com>",
+  "author": "Daniel Fakunle <danielofakunle@yahoo.com>",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/author/library.git"
+    "url": "git+https://github.com/hvn-oss/routing.git"
   },
   "files": [
     "dist"
   ],
   "type": "module",
+  "sideEffects": false,
   "exports": {
-    ".": "./dist/index.mjs",
-    "./package.json": "./package.json"
+    ".": {
+      "types": "./dist/index.d.mts",
+      "import": "./dist/index.mjs"
+    }
   },
   "publishConfig": {
     "access": "public"
@@ -26,13 +29,15 @@
   "scripts": {
     "build": "vp pack",
     "dev": "vp pack --watch",
-    "test": "vp test",
+    "test": "vp pack && vp test run",
     "check": "vp check",
-    "prepublishOnly": "vp run build"
+    "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@changesets/cli": "3.0.0-next.11",
     "@types/node": "^26.6.5",
     "typescript": "^7.0.2",
     "vite-plus": "catalog:"
-  }
+  },
+  "packageManager": "pnpm@12.31.0"
 }
