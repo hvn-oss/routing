@@ -1,52 +1,78 @@
 import { existsSync, readdirSync } from "node:fs";
-import { join, posix, relative } from "node:path";
-import type { Plugin, ResolvedConfig } from "vite";
+import { join, posix, relative, resolve } from "node:path";
+import type { Plugin } from "vite";
 import { type Application, assetsDirectory, ownerOf, registry } from "./registry.ts";
 
 const directives = new Set(["_headers", "_redirects", ".assetsignore"]);
 
+function clientDirectory(name: Application) {
+  return assetsDirectory(registry[name].path);
+}
+
 function violation(name: Application, source: string, url: string) {
   const owner = ownerOf(url);
   if (owner !== name) {
-    return `${name}: ${source} claims ${url}, owned by ${owner}. Move it under /${assetsDirectory(registry[name].path)}/ or to ${owner}.`;
+    return `${name}: ${source} claims ${url}, owned by ${owner}. Move it under /${clientDirectory(name)}/ or to ${owner}.`;
   }
 }
 
-function publicError(name: Application, { publicDir, root }: ResolvedConfig) {
-  if (!publicDir || !existsSync(publicDir)) return;
-  for (const entry of readdirSync(publicDir, { recursive: true, withFileTypes: true })) {
+function directoryError(
+  name: Application,
+  root: string,
+  directory: string,
+  metadata = new Set<string>(),
+) {
+  if (!directory || !existsSync(directory)) return;
+  for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory() || entry.name === ".DS_Store") continue;
     const file = join(entry.parentPath, entry.name);
-    const path = relative(publicDir, file).replaceAll("\\", "/");
-    if (directives.has(path)) continue;
+    const path = relative(directory, file).replaceAll("\\", "/");
+    if (directives.has(path) || metadata.has(path)) continue;
     const error = violation(name, relative(root, file), `/${path}`);
     if (error) return error;
   }
 }
 
 export function assetPlugin(name: Application): Plugin {
-  const assetsDir = assetsDirectory(registry[name].path);
+  const assetsDir = clientDirectory(name);
   return {
     name: "@hvn-oss/routing",
     config: () => ({ environments: { client: { build: { assetsDir } } } }),
-    writeBundle(_, bundle) {
+    writeBundle(output, bundle) {
       if (this.environment.name !== "client") return;
-      const { manifest, ssrManifest } = this.environment.config.build;
+      const { root, build } = this.environment.config;
+      const clientRoot = resolve(root, build.outDir);
+      const prefix = relative(clientRoot, resolve(root, output.dir ?? build.outDir)).replaceAll(
+        "\\",
+        "/",
+      );
+      if (prefix === ".." || prefix.startsWith("../")) {
+        this.error(
+          `${name}: cannot verify client output ${output.dir} outside ${clientRoot}. Remove the output directory override.`,
+        );
+      }
+      const { manifest, ssrManifest } = build;
       const metadata = new Set([
-        manifest === true ? ".vite/manifest.json" : manifest,
-        ssrManifest === true ? ".vite/ssr-manifest.json" : ssrManifest,
+        manifest === true ? ".vite/manifest.json" : manifest || "",
+        ssrManifest === true ? ".vite/ssr-manifest.json" : ssrManifest || "",
       ]);
       for (const { fileName } of Object.values(bundle)) {
         if (metadata.has(fileName) || directives.has(fileName)) continue;
-        const error = violation(name, `client output ${fileName}`, `/${fileName}`);
+        const error = violation(
+          name,
+          `client output ${fileName}`,
+          posix.join("/", prefix, fileName),
+        );
         if (error) this.error(error);
       }
+      const error = directoryError(name, root, clientRoot, metadata);
+      if (error) this.error(error);
     },
     configureServer({ config, middlewares, watcher, ws }) {
       if (!config.publicDir) return;
       let error: string | undefined;
       function refresh() {
-        const next = publicError(name, config);
+        const next = directoryError(name, config.root, config.publicDir);
         if (next === error) return;
         error = next;
         if (error) {
@@ -70,17 +96,22 @@ export function assetPlugin(name: Application): Plugin {
     },
     configResolved(config) {
       const build = config.environments.client.build;
+      if (config.command === "build" && !build.write) {
+        throw new Error(
+          `${name}: cannot verify client output with build.write disabled. Re-enable client writes.`,
+        );
+      }
       if (config.experimental.renderBuiltUrl) {
         throw new Error(
           `${name}: cannot verify Vite experimental.renderBuiltUrl. Remove the override to keep URLs under /${assetsDir}/.`,
         );
       }
-      const directoryError = violation(
+      const assetsError = violation(
         name,
         "Vite client assetsDir",
         posix.join("/", build.assetsDir, "/"),
       );
-      if (directoryError) throw new Error(directoryError);
+      if (assetsError) throw new Error(assetsError);
       if (config.base !== "/") {
         const url = posix.join("/", config.base, build.assetsDir, "/");
         const error = violation(name, "Vite base", url);
@@ -89,7 +120,7 @@ export function assetPlugin(name: Application): Plugin {
         );
       }
       if (config.command === "build" && build.copyPublicDir) {
-        const error = publicError(name, config);
+        const error = directoryError(name, config.root, config.publicDir);
         if (error) throw new Error(error);
       }
     },

@@ -48,8 +48,13 @@ test("a clean consumer selects a registered Worker by typed identity", () => {
   ]);
 }, 60_000);
 
-function fixture(name: string, options = "", plugin = "") {
-  const page = name === "ui" ? "/ui/" : "/";
+const sites = {
+  website: { page: "/", assets: "/assets/", image: "/ui-library/logo.svg" },
+  ui: { page: "/ui/", assets: "/ui/assets/", image: "/ui/logo.svg" },
+};
+
+function fixture(name: keyof typeof sites, { options = "", plugin = "", styled = false } = {}) {
+  const { page, image } = sites[name];
   const cwd = consumer();
   for (const dependency of [
     "void",
@@ -94,7 +99,10 @@ function fixture(name: string, options = "", plugin = "") {
   file(
     `pages${page}index.tsx`,
     `import { Link } from "@void/react";
-      export default function Home() { return <Link href="${page}">${name}</Link>; }`,
+      ${styled ? 'import "./home.css";' : ""}
+      export default function Home() {
+        return <Link href="${page}">${styled ? `<img src="${image}" />` : ""}${name}</Link>;
+      }`,
   );
   file(
     "tsconfig.json",
@@ -126,7 +134,7 @@ function rejectedBuild(cwd: string, ...details: string[]) {
 }
 
 test("website rejects public files claimed by ui", () => {
-  const { cwd, file } = fixture("website", 'publicDir: "static",');
+  const { cwd, file } = fixture("website", { options: 'publicDir: "static",' });
   file("static/ui/logo.svg", "<svg/>");
   rejectedBuild(cwd, "static/ui/logo.svg", "/ui/logo.svg", "website", "owned by ui", "Move");
 }, 60_000);
@@ -168,42 +176,39 @@ test("ui dev reports public claims at startup and recovers after edits", async (
 }, 60_000);
 
 test("ui rejects a later override of the client asset directory", () => {
-  const { cwd } = fixture(
-    "ui",
-    "",
-    `{
+  const { cwd } = fixture("ui", {
+    plugin: `{
     name: "override",
     config: () => ({ environments: { client: { build: { assetsDir: "shared" } } } })
   }`,
-  );
+  });
   rejectedBuild(cwd, "assetsDir", "/shared/", "owned by website", "ui/assets");
 }, 60_000);
 
 test("ui rejects custom client entry names outside its namespace", () => {
-  const { cwd } = fixture(
-    "ui",
-    `environments: { client: { build: {
+  const { cwd } = fixture("ui", {
+    options: `environments: { client: { build: {
     rolldownOptions: { output: { entryFileNames: "escaped/[name].js" } }
   } } },`,
-  );
+  });
   rejectedBuild(cwd, "client output", "/escaped/", "owned by website", "ui/assets");
 }, 60_000);
 
 test("website rejects a Vite base that sends generated URLs to ui", () => {
-  const { cwd } = fixture("website", `base: "/ui/",`);
+  const { cwd } = fixture("website", { options: `base: "/ui/",` });
   rejectedBuild(cwd, "base", "/ui/assets/", "owned by ui", "website");
 }, 60_000);
 
 test("ui rejects unverifiable generated URL overrides", () => {
-  const { cwd } = fixture("ui", `experimental: { renderBuiltUrl: () => "/outside.js" },`);
+  const { cwd } = fixture("ui", {
+    options: `experimental: { renderBuiltUrl: () => "/outside.js" },`,
+  });
   rejectedBuild(cwd, "ui", "renderBuiltUrl", "Remove");
 }, 60_000);
 
 test("website rejects an explicitly emitted client asset even with the default directory", () => {
-  const { cwd } = fixture(
-    "website",
-    "",
-    `{
+  const { cwd } = fixture("website", {
+    plugin: `{
     name: "emit-icon",
     generateBundle() {
       if (this.environment.name === "client") {
@@ -211,30 +216,55 @@ test("website rejects an explicitly emitted client asset even with the default d
       }
     }
   }`,
-  );
+  });
   rejectedBuild(cwd, "client output ui/icon.svg", "/ui/icon.svg", "owned by ui", "website");
 }, 60_000);
 
-test.each([
-  { name: "website", assets: "/assets/" },
-  { name: "ui", assets: "/ui/assets/" },
-])(
-  "$name serves its typed page, public image and generated scripts, CSS, fonts and images",
-  async ({ name, assets }) => {
-    const { cwd, page, file } = fixture(name, `build: { assetsInlineLimit: 0, manifest: true },`);
-    const image = name === "website" ? "/ui-library/logo.svg" : "/ui/logo.svg";
+test("website rejects public assets generated after config resolution", () => {
+  const { cwd } = fixture("website", {
+    plugin: `{
+    name: "late-public",
+    async buildStart() {
+      const fs = await import("node:fs");
+      fs.writeFileSync("public/ui/late.svg", "<svg/>");
+    }
+  }`,
+  });
+  mkdirSync(join(cwd, "public/ui"), { recursive: true });
+  rejectedBuild(cwd, "/ui/late.svg", "owned by ui");
+}, 60_000);
+
+test("website checks final paths relative to the client root", () => {
+  const { cwd } = fixture("website", {
+    plugin: `{
+    name: "nested-output",
+    outputOptions(options) {
+      if (this.environment.name === "client") return { ...options, dir: options.dir + "/ui" };
+    }
+  }`,
+  });
+  rejectedBuild(cwd, "/ui/assets/", "owned by ui", "website");
+}, 60_000);
+
+test("ui fails closed when Vite disables client writes", () => {
+  const { cwd } = fixture("ui", {
+    options: `environments: { client: { build: { write: false } } },`,
+  });
+  rejectedBuild(cwd, "ui", "build.write", "enable");
+}, 60_000);
+
+test.each(["website", "ui"] as const)(
+  "%s serves its typed page, public image and generated scripts, CSS, fonts and images",
+  async (name) => {
+    const { cwd, page, file } = fixture(name, {
+      options: `build: { assetsInlineLimit: 0, manifest: true },`,
+      styled: true,
+    });
+    const { image, assets } = sites[name];
     file(`public${image}`, "<svg/>");
     file("public/_redirects", `${page}old ${page} 301`);
     file("public/_headers", `${page}*\n  X-Test: yes`);
     file("public/.assetsignore", "# no exclusions");
-    file(
-      `pages${page}index.tsx`,
-      `import { Link } from "@void/react";
-      import "./home.css";
-      export default function Home() {
-        return <Link href="${page}"><img src="${image}" />${name}</Link>;
-      }`,
-    );
     file("styles.d.ts", 'declare module "*.css";');
     file(
       `pages${page}home.css`,
@@ -254,7 +284,7 @@ test.each([
       expect(response.status, JSON.stringify(app.logs)).toBe(200);
       const html = await response.text();
       expect(html).toContain(`href="${page}"`);
-      async function asset(url: string, mime: string, prefix = assets) {
+      async function fetchAndVerifyAsset(url: string, mime: string, prefix = assets) {
         expect(url.startsWith(prefix), url).toBe(true);
         const response = await app.fetch(url);
         expect(response.status, url).toBe(200);
@@ -262,22 +292,24 @@ test.each([
         return response.text();
       }
       expect(html).toContain(`src="${image}"`);
-      await asset(image, "image/svg+xml", page);
+      await fetchAndVerifyAsset(image, "image/svg+xml", page);
       const scripts = [...html.matchAll(/<script[^>]* src="([^"]+)"/g)];
       expect(scripts.length, html).toBeGreaterThan(0);
       for (const [, url] of scripts) {
-        await asset(url, "javascript");
+        await fetchAndVerifyAsset(url, "javascript");
       }
       const styles = [...html.matchAll(/<link[^>]* href="([^"]+\.css)"/g)];
       expect(styles.length, html).toBeGreaterThan(0);
-      const css = (await Promise.all(styles.map(([, url]) => asset(url, "text/css")))).join("");
+      const css = (
+        await Promise.all(styles.map(([, url]) => fetchAndVerifyAsset(url, "text/css")))
+      ).join("");
       for (const [ext, mime] of [
         ["woff2", "font/woff2"],
         ["svg", "image/svg+xml"],
       ]) {
         const url = css.match(new RegExp(`url\\(["']?([^"')]+\\.${ext})`))?.[1];
         expect(url, css).toBeDefined();
-        await asset(url!, mime);
+        await fetchAndVerifyAsset(url!, mime);
       }
     } finally {
       await app.dispose();
