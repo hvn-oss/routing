@@ -25,6 +25,8 @@ function directoryError(
   metadata = new Set<string>(),
 ) {
   if (!directory || !existsSync(directory)) return;
+  const ruleError = directiveError(name, root, directory);
+  if (ruleError) return ruleError;
   for (const entry of readdirSync(directory, { recursive: true, withFileTypes: true })) {
     if (entry.isDirectory() || entry.name === ".DS_Store") continue;
     const file = join(entry.parentPath, entry.name);
@@ -67,8 +69,7 @@ export function routingPlugin(name: Application): Plugin {
         );
         if (error) this.error(error);
       }
-      const error =
-        directiveError(name, root, clientRoot) ?? directoryError(name, root, clientRoot, metadata);
+      const error = directoryError(name, root, clientRoot, metadata);
       if (error) this.error(error);
     },
     async configureServer({ config, middlewares, watcher, ws }) {
@@ -78,10 +79,7 @@ export function routingPlugin(name: Application): Plugin {
       if (!config.publicDir && !configured) return;
       let error: string | undefined;
       function refresh() {
-        const next =
-          configured ??
-          directiveError(name, config.root, config.publicDir) ??
-          directoryError(name, config.root, config.publicDir);
+        const next = configured ?? directoryError(name, config.root, config.publicDir);
         if (next === error) return;
         error = next;
         if (error) {
@@ -128,15 +126,15 @@ export function routingPlugin(name: Application): Plugin {
           `${error ?? `${name}: unsupported Vite base ${config.base} for ${url}.`} Set base to "/" for Void.`,
         );
       }
-      if (config.command === "build" && build.copyPublicDir) {
-        const error = directoryError(name, config.root, config.publicDir);
-        if (error) throw new Error(error);
-      }
       if (config.command === "build") {
         await checkProductionPages(name, config);
         const error =
           (await configRuleError(name, config.root)) ??
-          directiveError(name, config.root, config.publicDir);
+          (build.copyPublicDir ? directoryError : directiveError)(
+            name,
+            config.root,
+            config.publicDir,
+          );
         if (error) throw new Error(error);
       }
     },

@@ -195,7 +195,11 @@ test("rule captures cannot construct another namespace or escape an owned prefix
   reject("/docs/* /docs/:unknown 200", "unsupported");
   reject("/docs/* https://example.org/ 200", "unsupported");
   reject("https://*.example.org/* /docs 301", "unsupported");
-  file("public/_redirects", "/post-:slug /docs/:slug 301\n/uikit* /docs 301");
+  reject("https://-bad.example/* /docs 301", "unsupported");
+  file(
+    "public/_redirects",
+    "/post-:slug /docs/:slug 301\n/uikit* /docs 301\n/docs/:id /blog/post-:id 200",
+  );
   execFileSync("vp", ["build"], { cwd });
 }, 60_000);
 

@@ -16,11 +16,12 @@ async function loadRules(root: string) {
 }
 
 function ruleError(name: Application, location: string, source: string, rewrite?: string) {
-  const host = /^https:\/\/([a-z0-9-]+(?:\.[a-z0-9-]+)*)(\/.*)?$/i.exec(source);
+  const host = /^https:\/\/((?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,})(\/.*)?$/i.exec(source);
   const path = host ? host[2] || "/" : source;
   const context = `${name}: ${location} ${source}${rewrite === undefined ? "" : ` → ${rewrite}`}`;
   const captures = new Map<string, { splat: boolean; whole: boolean }>();
-  function check(value: string, target: boolean) {
+  function check(value: string, role: "source" | "target") {
+    const target = role === "target";
     const unsupported = `${context}: unsupported rule. Use absolute paths, literal HTTPS hosts and whole-segment captures such as /docs/:id or /docs/* → /blog/:splat.`;
     if (!value.startsWith("/") || value.startsWith("//") || /[\\?#\s{}[\]]/.test(value))
       return unsupported;
@@ -44,8 +45,20 @@ function ruleError(name: Application, location: string, source: string, rewrite?
         if (captures.has(id)) return unsupported;
         captures.set(id, { splat, whole });
       }
-      if (index === 0) conflict = captureConflict(name, prefix, suffix, splat);
-      if (target && !whole && !conflict) return unsupported;
+      if (index === 0) conflict = captureConflict(name, { prefix, suffix, splat });
+      // An affix can combine with a capture to form ".." (including encoded
+      // dots). A splat can also put the two affixes on separate segments.
+      if (target && !whole && !conflict) {
+        const dots = ["..", "%2e.", ".%2e", "%2e%2e"];
+        if (
+          dots.some((dot) => {
+            const start = dot.startsWith(prefix.toLowerCase());
+            const end = dot.endsWith(suffix.toLowerCase());
+            return splat ? (prefix && start) || (suffix && end) : start && end;
+          })
+        )
+          return unsupported;
+      }
     }
     if (!target && host && host[1].toLowerCase() !== domain) return;
     if (conflict?.kind === "unsupported") return unsupported;
@@ -56,7 +69,7 @@ function ruleError(name: Application, location: string, source: string, rewrite?
       return `${context}: ${value} can match paths owned by ${conflict.owner}. ${fix}`;
     }
   }
-  return check(path, false) ?? (rewrite === undefined ? undefined : check(rewrite, true));
+  return check(path, "source") ?? (rewrite === undefined ? undefined : check(rewrite, "target"));
 }
 
 export function directiveError(name: Application, root: string, directory: string) {

@@ -54,7 +54,7 @@ export function patternConflict(name: Application, pattern: string): PatternConf
   if (segment === "*" || parameter || mixed) {
     const prefix = mixed?.[1] ?? "";
     const suffix = mixed?.[2] ?? "";
-    return captureConflict(name, prefix, suffix, false);
+    return captureConflict(name, { prefix, suffix, splat: false });
   }
   const owner = ownerOf(pattern);
   return owner === name ? undefined : { kind: "overlap", owner };
@@ -62,9 +62,7 @@ export function patternConflict(name: Application, pattern: string): PatternConf
 
 export function captureConflict(
   name: Application,
-  prefix: string,
-  suffix: string,
-  splat: boolean,
+  { prefix, suffix, splat }: { prefix: string; suffix: string; splat: boolean },
 ): PatternConflict | undefined {
   const owner = (Object.keys(registry) as Application[]).find((owner) => {
     if (owner === name) return false;
