@@ -1,7 +1,7 @@
 {
   "name": "@hvn-oss/routing",
   "version": "0.0.1",
-  "description": "Distribution verification for the hvn-oss.com routing package.",
+  "description": "Cloudflare routes and Vite client asset configuration for hvn-oss.com.",
   "homepage": "https://github.com/hvn-oss/routing#readme",
   "bugs": {
     "url": "https://github.com/hvn-oss/routing/issues"
@@ -36,8 +36,15 @@
   "devDependencies": {
     "@changesets/cli": "3.0.0-next.11",
     "@types/node": "^26.6.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@void/react": "1.22.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
-    "vite-plus": "catalog:"
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "void": "1.22.0"
   },
   "packageManager": "pnpm@12.31.0"
 }

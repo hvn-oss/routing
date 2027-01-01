@@ -1,16 +1,49 @@
 # @hvn-oss/routing
 
-`0.0.1` verifies distribution for the hvn-oss.com routing package. The ESM
-entry point has no side effects or exports. There is no routing API yet.
-Reserve `0.0.x` patches for publishing fixes. Hold functional changesets
-for `0.1.0`.
+The upcoming `0.1.0` configures hvn-oss.com applications at build time.
+`0.0.1` only verifies distribution. Reserve `0.0.x` patches for publishing fixes.
+
+Choose an application once, then use its settings in Void 1.22 and Vite:
+
+```ts
+// app.ts
+import { application } from "@hvn-oss/routing";
+export const app = application("ui"); // or "website"
+```
+
+```ts
+// void.config.ts
+import { defineConfig } from "void/config";
+import { app } from "./app";
+
+export default defineConfig({
+  cloudflare: { ...app.cloudflare, workers_dev: false },
+  routing: { typedRoutes: true, trailingSlash: true },
+});
+```
+
+```ts
+// vite.config.ts
+import { voidReact } from "@void/react/plugin";
+import { defineConfig } from "vite";
+import { voidPlugin } from "void";
+import { app } from "./app";
+
+export default defineConfig({ plugins: [app.plugin, voidPlugin(), voidReact()] });
+```
+
+Keep page paths and typed links explicit. For UI, `pages/ui/index.tsx`
+serves `/ui/`; the `hvn-ui` Worker owns `/ui` and `/ui/*` and serves
+client assets under `/ui/assets/`. The `website` Worker owns the custom
+domain and serves `/assets/`. Visibility and trailing slashes are local choices.
 
 ## Local checks
 
 Use Node 26 and pnpm 12.31.0. Run `pnpm install --frozen-lockfile`,
 `pnpm run check`, `pnpm run typecheck` and `pnpm test`. The test builds
-with Vite+, packs the package and installs it outside the checkout. It
-checks the public entry point with strict NodeNext TypeScript and Node.
+with Vite+, installs the tarball offline outside the checkout, checks its
+types and builds both Void applications using installed dependencies.
+Local Workers serve the pages and scripts; Cloudflare triggers are checked separately.
 
 ## One-time setup
 
@@ -36,14 +69,13 @@ merge the PR explicitly. Only a merged bot PR from this repository's
 `changeset-release/main` branch can publish. The release workflow rechecks
 the merge, then publishes the tested tarball with OIDC and provenance.
 
-For the first release, run:
+To check release metadata, substitute the published version:
 
 ```sh
 npm view @hvn-oss/routing@0.0.1 version dist.integrity dist.attestations
-PUBLISHED_VERSION=0.0.1 pnpm exec vp test run tests/index.test.ts
 ```
 
 Open the provenance link on the npm version page. Match the source commit
 and `.github/workflows/release.yml` run to the merged release in
 `hvn-oss/routing`. Record the npm version, integrity, provenance, run URL
-and consumer result on STO-448.
+and consumer result on the release ticket.
