@@ -35,7 +35,11 @@ jobs:
       - name: Exercise the release tarball
         run: |
           tarball=$(npm pack --silent)
-          PACKED_TARBALL="$PWD/$tarball" pnpm exec vp test run
+          # Local Workers need loopback, but the fixtures must not reach a registry.
+          sudo unshare --net bash -ec '
+            ip link set lo up
+            exec sudo -u "$1" env PATH="$2" PACKED_TARBALL="$3" npm_config_offline=true pnpm exec vp test run
+          ' -- "$USER" "$PATH" "$PWD/$tarball"
       - id: changesets
         run: echo "pending=${{ hashFiles('.changeset/*.md', '!.changeset/README.md') != '' }}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
