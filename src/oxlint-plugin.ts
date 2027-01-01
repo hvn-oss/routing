@@ -2,6 +2,8 @@ import type { ESTree, Plugin, Scope } from "vite-plus/lint/plugins";
 import { domain, ownerOf, registry } from "./registry.ts";
 
 const origin = `https://${domain}`;
+const methodRemedy =
+  'Preserve the request method with a document navigation, e.g. <form method="POST"> for POST.';
 
 function definition(scope: Scope | null, name: string) {
   while (scope) {
@@ -11,28 +13,39 @@ function definition(scope: Scope | null, name: string) {
   }
 }
 
+function voidSpecifier(scope: Scope, local: string) {
+  const spec = definition(scope, local);
+  if (spec?.parent?.type === "ImportDeclaration" && spec.parent.source.value === "@void/react")
+    return spec;
+}
+
 function voidImport(scope: Scope, node: ESTree.Node, name: string) {
   if (node.type === "JSXMemberExpression" || node.type === "MemberExpression") {
     if (node.type === "MemberExpression" && node.computed) return false;
     if (node.object.type !== "JSXIdentifier" && node.object.type !== "Identifier") return false;
-    const spec = definition(scope, node.object.name);
     return (
       (node.property.type === "JSXIdentifier" || node.property.type === "Identifier") &&
       node.property.name === name &&
-      spec?.type === "ImportNamespaceSpecifier" &&
-      spec.parent.type === "ImportDeclaration" &&
-      spec.parent.source.value === "@void/react"
+      voidSpecifier(scope, node.object.name)?.type === "ImportNamespaceSpecifier"
     );
   }
   if (node.type !== "JSXIdentifier" && node.type !== "Identifier") return false;
-  const spec = definition(scope, node.name);
+  const spec = voidSpecifier(scope, node.name);
   return (
     spec?.type === "ImportSpecifier" &&
-    spec.parent.type === "ImportDeclaration" &&
-    spec.parent.source.value === "@void/react" &&
     spec.imported.type === "Identifier" &&
     spec.imported.name === name
   );
+}
+
+function constDeclaration(scope: Scope, name: string) {
+  const decl = definition(scope, name);
+  if (
+    decl?.type === "VariableDeclarator" &&
+    decl.parent.type === "VariableDeclaration" &&
+    decl.parent.kind === "const"
+  )
+    return decl;
 }
 
 function visitReceiver(scope: Scope, callee: ESTree.Node) {
@@ -43,24 +56,12 @@ function visitReceiver(scope: Scope, callee: ESTree.Node) {
     callee.property.name === "visit"
   ) {
     if (callee.object.type !== "Identifier") return callee.object;
-    const decl = definition(scope, callee.object.name);
-    if (
-      decl?.type === "VariableDeclarator" &&
-      decl.id.type === "Identifier" &&
-      decl.parent.type === "VariableDeclaration" &&
-      decl.parent.kind === "const"
-    )
-      return decl.init;
+    const decl = constDeclaration(scope, callee.object.name);
+    if (decl?.id.type === "Identifier") return decl.init;
   }
   if (callee.type === "Identifier") {
-    const decl = definition(scope, callee.name);
-    if (
-      decl?.type !== "VariableDeclarator" ||
-      decl.id.type !== "ObjectPattern" ||
-      decl.parent.type !== "VariableDeclaration" ||
-      decl.parent.kind !== "const"
-    )
-      return;
+    const decl = constDeclaration(scope, callee.name);
+    if (decl?.id.type !== "ObjectPattern") return;
     for (const prop of decl.id.properties) {
       if (
         prop.type === "Property" &&
@@ -109,24 +110,40 @@ const plugin: Plugin = {
               router?.type === "CallExpression" &&
               voidImport(context.sourceCode.getScope(router), router.callee, "useRouter")
             ) {
-              check(args[0], "Use window.location.assign(url).");
+              check(
+                args[0],
+                args[1]
+                  ? `For GET use window.location.assign(url). ${methodRemedy}`
+                  : "Use window.location.assign(url).",
+              );
             }
           },
           JSXOpeningElement(node) {
             if (!voidImport(context.sourceCode.getScope(node), node.name, "Link")) return;
             let href;
+            let remedy = "Use <Link reloadDocument> or <a>.";
             for (const attr of node.attributes) {
-              if (attr.type !== "JSXAttribute") continue;
+              if (attr.type === "JSXSpreadAttribute") return;
               const value =
                 attr.value?.type === "JSXExpressionContainer" ? attr.value.expression : attr.value;
               if (
-                attr.name.name === "reloadDocument" &&
+                (attr.name.name === "reloadDocument" || attr.name.name === "download") &&
                 (!value || value.type !== "Literal" || value.value !== false)
               )
                 return;
+              if (
+                attr.name.name === "target" &&
+                !(value?.type === "Literal" && value.value === "_self")
+              )
+                return;
               if (attr.name.name === "href") href = value;
+              if (
+                attr.name.name === "method" &&
+                !(value?.type === "Literal" && value.value === "GET")
+              )
+                remedy = methodRemedy;
             }
-            if (href) check(href, "Use <Link reloadDocument> or <a>.");
+            if (href) check(href, remedy);
           },
         };
       },

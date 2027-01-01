@@ -23,8 +23,7 @@ export function Page({ other, path }) {
   expect(result.stdout).toContain("Page.tsx:4:");
   expect(result.stdout).toContain(`owned by ${owner}`);
   expect(result.stdout).toContain("location.assign");
-  const fixed = lint(cwd, app, page.replace("nav.visit", "window.location.assign"));
-  expect(fixed.status, fixed.stdout + fixed.stderr).toBe(0);
+  expectCleanLint(cwd, app, page.replace("nav.visit", "window.location.assign"));
 });
 
 test("namespace imports and destructured visits keep their Void identity", () => {
@@ -39,28 +38,34 @@ export function Page({ slug }) {
   const result = lint(cwd, "website", page);
   expect(result.status, result.stdout).toBe(1);
   for (const line of [4, 5, 6]) expect(result.stdout).toContain(`Page.tsx:${line}:`);
-  const fixed = lint(cwd, "website", page.replaceAll("/ui", "/ui-library"));
-  expect(fixed.status, fixed.stdout + fixed.stderr).toBe(0);
+  expectCleanLint(cwd, "website", page.replaceAll("/ui", "/ui-library"));
 });
 
 test("UI checks Void links by binding and origin", () => {
   const cwd = consumer();
   const page = `import { Link as Go } from "@void/react";
-export const Page = ({ href, Link }) => <>
+export const Page = ({ href, Link, props }) => <>
   <Go href={"https://hvn-oss.com/docs?q=1#top"} reloadDocument={false} />
   <Go href="/ui/missing" />
   <Go href="https://other.example/docs" />
   <Go href={href} />
   <Go href="/docs" reloadDocument={true} />
+  <Go href="/" target="_blank" />
+  <Go href="/" download />
+  <Go href="/" {...props} />
   <Link href="/" />
   <a href="/">Home</a>
 </>;`;
   const result = lint(cwd, "ui", page);
   expect(result.stdout).toMatch(/ui.*https:\/\/hvn-oss.com\/docs\?q=1#top.*owned by website/);
   expect(result.status).toBe(1);
-  const fixed = lint(cwd, "ui", page.replace("{false}", "{true}"));
-  expect(fixed.status, fixed.stdout + fixed.stderr).toBe(0);
+  expectCleanLint(cwd, "ui", page.replace("{false}", "{true}"));
 });
+
+function expectCleanLint(cwd: string, app: string, source: string) {
+  const fixed = lint(cwd, app, source);
+  expect(fixed.status, fixed.stdout + fixed.stderr).toBe(0);
+}
 
 function lint(cwd: string, app: string, source: string) {
   writeFileSync(
@@ -77,15 +82,36 @@ function lint(cwd: string, app: string, source: string) {
   });
 }
 
+test("a cross-owner POST calls for a document form submission", () => {
+  const cwd = consumer();
+  const result = lint(
+    cwd,
+    "website",
+    `import { Link, useRouter } from "@void/react";
+export function Page() {
+  const router = useRouter();
+  const save = () => router.visit("/ui/save", { method: "POST" });
+  return <Link method="POST" href="/ui/save" onClick={save} />;
+}`,
+  );
+  expect(result.status, result.stdout).toBe(1);
+  expect(result.stdout.match(/<form method="POST"/g)).toHaveLength(2);
+  expect(result.stdout).not.toContain("reloadDocument");
+  expectCleanLint(
+    cwd,
+    "website",
+    `export const Page = () => <form method="POST" action="/ui/save" />;`,
+  );
+});
+
 test("website links to UI require a document load", () => {
   const cwd = consumer();
   const page = `import { Link } from "@void/react";
-export const Page = () => <Link href="/ui?from=home#intro" />;`;
+export const Page = () => <Link target="_self" download={false} href="/ui?from=home#intro" />;`;
   const result = lint(cwd, "website", page);
   expect(result.status, result.stderr).toBe(1);
   expect(result.stdout).toContain("Page.tsx:2:");
   expect(result.stdout).toMatch(/website.*\/ui\?from=home#intro.*owned by ui/);
   expect(result.stdout).toContain("reloadDocument");
-  const fixed = lint(cwd, "website", page.replace("href", "reloadDocument href"));
-  expect(fixed.status, fixed.stdout + fixed.stderr).toBe(0);
+  expectCleanLint(cwd, "website", page.replace("href", "reloadDocument href"));
 });

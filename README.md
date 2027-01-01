@@ -60,7 +60,8 @@ different Worker requires a document load. For example, on the website:
 ```
 
 For programmatic navigation, replace `router.visit("/ui/")` with
-`window.location.assign("/ui/")`. The same rule applies in reverse from UI.
+`window.location.assign("/ui/")` for GET. For POST, submit a native
+`<form method="POST" action="/ui/">` instead. The same rule applies in reverse from UI.
 
 The rule recognizes `Link` and `useRouter` from `@void/react`, including
 named aliases and namespace imports. It checks explicit `href` props and the
@@ -71,8 +72,10 @@ renamed bindings). `reloadDocument={false}` still uses client navigation.
 Destinations must be string literals or templates without substitutions,
 starting with `/` or specifying the `https://hvn-oss.com` origin. Queries
 and fragments do not affect ownership. Other origins, page-relative paths,
-computed destinations, props supplied through spreads, and custom wrappers
-are outside the check. Tested with Void 1.22, Vite+ 1.12 and Oxlint 1.99.
+computed destinations, links with spread props, and custom wrappers
+are outside the check. Downloads and links targeting another browsing
+context (such as `target="_blank"`) are left to the browser.
+Tested with Void 1.22, Vite+ 1.12 and Oxlint 1.99.
 
 ## Local checks
 

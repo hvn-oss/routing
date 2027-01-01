@@ -1,8 +1,7 @@
-import { assetsDirectory, domain, registry } from "./registry.ts";
+import { type Application, assetsDirectory, domain, registration } from "./registry.ts";
 
-export function application(name: keyof typeof registry) {
-  if (!Object.hasOwn(registry, name)) throw new Error(`Unknown application: ${name}`);
-  const { worker, path } = registry[name];
+export function application(name: Application) {
+  const { worker, path } = registration(name);
   const routes =
     path === "/"
       ? [{ pattern: domain, custom_domain: true }]

@@ -39,3 +39,10 @@ export const { registry, ownerOf } = defineRegistry({
   website: { worker: "website", path: "/" },
   ui: { worker: "hvn-ui", path: "/ui" },
 });
+
+export type Application = keyof typeof registry;
+
+export function registration(name: Application) {
+  if (!Object.hasOwn(registry, name)) throw new Error(`Unknown application: ${name}`);
+  return registry[name];
+}
