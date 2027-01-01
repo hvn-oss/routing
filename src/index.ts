@@ -1,4 +1,5 @@
-import { type Application, assetsDirectory, domain, registration } from "./registry.ts";
+import { assetPlugin } from "./assets.ts";
+import { type Application, domain, registration } from "./registry.ts";
 
 export function application(name: Application) {
   const { worker, path } = registration(name);
@@ -9,12 +10,10 @@ export function application(name: Application) {
           { pattern: domain + path, zone_name: domain },
           { pattern: `${domain}${path}/*`, zone_name: domain },
         ];
-  const assetsDir = assetsDirectory(path);
+  // Keep Vite's hook types out of the standalone Cloudflare consumer's declarations.
+  const plugin: { name: string } = assetPlugin(name);
   return {
     cloudflare: { name: worker, routes },
-    plugin: {
-      name: "@hvn-oss/routing",
-      config: () => ({ environments: { client: { build: { assetsDir } } } }),
-    },
+    plugin,
   };
 }
