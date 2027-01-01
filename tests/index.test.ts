@@ -340,11 +340,19 @@ test("website rejects the bare UI namespace without trailing slashes", () => {
   expect(rejectedBuild(cwd, "pages/ui.tsx", "owned by ui")).toMatch(/\s\/ui\b(?!\/)/);
 }, 60_000);
 
-test("website reports unsupported first-segment parameter constraints", () => {
-  const { cwd, file } = fixture("website");
-  file("pages/[slug{foo}].tsx", component);
-  rejectedBuild(cwd, "website", "pages/[slug{foo}].tsx", "/:slug{foo}/", "Unsupported", "static");
-}, 60_000);
+test.each([
+  ["[slug{foo}]", "/:slug{foo}/"],
+  ["u*", "/u*/"],
+])(
+  "website reports unsupported first segment %s",
+  (segment, pattern) => {
+    const { cwd, file } = fixture("website");
+    const source = `pages/${segment}.tsx`;
+    file(source, component);
+    rejectedBuild(cwd, "website", source, pattern, "Unsupported", "static");
+  },
+  60_000,
+);
 
 const cases = [
   {
@@ -398,12 +406,13 @@ const cases = [
   { name: "ui", owned: "ui/about", dev: "about", prod: "about", path: "/about/", owner: "website" },
 ] as const;
 
-test.each(cases)(
+test.each([...cases, { name: "website", dev: "u*", owned: "post-[slug]" } as const])(
   "$name updates page diagnostics for $dev on a running dev server",
   async ({ name, dev: conflict, owned }) => {
     const { cwd, file } = fixture(name);
     const source = `pages/${conflict}.dev.tsx`;
-    mkdirSync(dirname(join(cwd, `pages/${owned}.tsx`)), { recursive: true });
+    const destination = join(cwd, `pages/${owned}.tsx`);
+    mkdirSync(dirname(destination), { recursive: true });
     file(source, component);
     file(`pages/${conflict}.prod.tsx`, component);
     const server = spawn(
@@ -438,13 +447,14 @@ test.each(cases)(
       );
       output = "";
     }
-    await feedback("server started", source, "owned by");
-    renameSync(join(cwd, source), join(cwd, `pages/${owned}.tsx`));
+    const diagnostic = conflict === "u*" ? "Unsupported route pattern" : "owned by";
+    await feedback("server started", source, diagnostic);
+    renameSync(join(cwd, source), destination);
     await feedback("Page ownership restored");
     file(source, component);
-    await feedback(source, "owned by");
+    await feedback(source, diagnostic);
     file(source, `${component}\n`);
-    await feedback(source, "owned by");
+    await feedback(source, diagnostic);
     rmSync(join(cwd, source));
     await feedback("Page ownership restored");
   },

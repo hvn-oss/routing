@@ -37,6 +37,12 @@ serves `/ui/`; the `hvn-ui` Worker owns `/ui` and `/ui/*` and serves
 client assets under `/ui/assets/`. The `website` Worker owns the custom
 domain and serves `/assets/`. Visibility and trailing slashes are local choices.
 
+Every URL a page can match must belong to its application. On `website`,
+`pages/[slug].tsx`, `pages/u[slug].tsx` and `pages/[...rest].tsx` can all
+capture `/ui/`. Narrow the route to `pages/blog/[slug].tsx` or use a
+disjoint pattern such as `pages/post-[slug].tsx`. In `ui`, keep parameters
+and catch-alls under `pages/ui/`, for example `pages/ui/docs/[...rest].tsx`.
+
 ## React navigation
 
 Enable the Oxlint rule in Vite+ and run `vp lint` before deploying:

@@ -42,15 +42,19 @@ export const { registry, ownerOf } = defineRegistry({
 
 export type Application = keyof typeof registry;
 
-export function patternConflict(name: Application, pattern: string) {
+type PatternConflict = { kind: "unsupported" } | { kind: "overlap"; owner: Application };
+
+export function patternConflict(name: Application, pattern: string): PatternConflict | undefined {
   const segment = pattern.split("/", 2)[1];
   const parameter = /^:[^{}[\]]+(?:\{\.\+\})?$/.test(segment);
-  if (segment.startsWith(":") && !parameter) return "unsupported";
+  if ((segment.startsWith(":") && !parameter) || (segment.includes("*") && segment !== "*")) {
+    return { kind: "unsupported" };
+  }
   const mixed = /^([^[]*)\[[^\]]+\](.*)$/.exec(segment);
   if (segment === "*" || parameter || mixed) {
     const prefix = mixed?.[1] ?? "";
     const suffix = mixed?.[2] ?? "";
-    return (Object.keys(registry) as Application[]).find((owner) => {
+    const owner = (Object.keys(registry) as Application[]).find((owner) => {
       if (owner === name) return false;
       const { path } = registry[owner];
       // A nonempty parameter can always reach the root's unreserved paths.
@@ -62,9 +66,10 @@ export function patternConflict(name: Application, pattern: string) {
         namespace.endsWith(suffix)
       );
     });
+    return owner && { kind: "overlap", owner };
   }
   const owner = ownerOf(pattern);
-  return owner === name ? undefined : owner;
+  return owner === name ? undefined : { kind: "overlap", owner };
 }
 
 export function registration(name: Application) {

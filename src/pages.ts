@@ -51,14 +51,17 @@ async function loadScanner(root: string) {
 function validatePages(name: Application, pages: { path: string; source: string }[]) {
   const errors = [];
   for (const page of pages) {
-    const owner = patternConflict(name, page.path);
-    if (owner === "unsupported") {
+    const conflict = patternConflict(name, page.path);
+    if (!conflict) continue;
+    const context = `${name}: ${page.source} declares ${page.path}`;
+    if (conflict.kind === "unsupported") {
       errors.push(
-        `${name}: ${page.source} declares ${page.path}. Unsupported route pattern; use a static first segment owned by ${name}.`,
+        `${context}. Unsupported route pattern; use a static first segment owned by ${name}.`,
       );
-    } else if (owner) {
+    } else {
+      const { owner } = conflict;
       errors.push(
-        `${name}: ${page.source} declares ${page.path}, which can match paths owned by ${owner} (${registry[owner].path}). Move or narrow the page to a path owned by ${name} (${registry[name].path}).`,
+        `${context}, which can match paths owned by ${owner} (${registry[owner].path}). Move or narrow the page to a path owned by ${name} (${registry[name].path}).`,
       );
     }
   }
