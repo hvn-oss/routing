@@ -1,7 +1,16 @@
 # @hvn-oss/routing
 
-The upcoming `0.1.0` configures hvn-oss.com applications at build time.
-`0.0.1` only verifies distribution. Reserve `0.0.x` patches for publishing fixes.
+`@hvn-oss/routing` configures hvn-oss.com applications at build time.
+`0.1.0` is the first functional release. Install it in each application:
+
+```sh
+pnpm add -D --save-exact @hvn-oss/routing@0.1.0
+```
+
+Commit the exact pin and lockfile. The ESM exports use the installed registry;
+builds need neither a sibling checkout nor a registry service. The supported
+stack is Void and `@void/react` 1.22.0, React 19, Vite+ 1.12 and Oxlint 1.99
+on Node 26. Recheck discovery before upgrading Void.
 
 Choose an application once, then use its settings in Void 1.22 and Vite:
 
@@ -36,6 +45,18 @@ Keep page paths and typed links explicit. For UI, `pages/ui/index.tsx`
 serves `/ui/`; the `hvn-ui` Worker owns `/ui` and `/ui/*` and serves
 client assets under `/ui/assets/`. The `website` Worker owns the custom
 domain and serves `/assets/`. Visibility and trailing slashes are local choices.
+Ownership is case-sensitive: `/UI`, `/uikit` and `/ui-library` belong to
+`website`. Even a missing `/ui/...` page belongs to `ui`.
+
+## Diagnosing conflicts
+
+The plugin checks discoverable claims at dev startup and on edits, then
+checks production output during the build. For example, a website build
+with `pages/ui.tsx` reports the source, `/ui` and its owner `ui`. Move
+the page to UI or choose an unreserved website path. For misplaced files,
+move the public file and update its references. For generated assets,
+remove conflicting Vite base, output or filename overrides. If discovery
+fails, check the supported versions and plugin setup above.
 
 Every URL a page can match must belong to its application. On `website`,
 `pages/[slug].tsx`, `pages/u[slug].tsx` and `pages/[...rest].tsx` can all
@@ -101,7 +122,21 @@ and fragments do not affect ownership. Other origins, page-relative paths,
 computed destinations, links with spread props, and custom wrappers
 are outside the check. Downloads and links targeting another browsing
 context (such as `target="_blank"`) are left to the browser.
-Tested with Void 1.22, Vite+ 1.12 and Oxlint 1.99.
+
+## Deployment order
+
+Run lint, typechecking and the production build in CI. Make Worker activation
+depend on their success and deploy only the output of that build. A failing
+ownership check must stop the job before any deploy step.
+
+Publishing this package neither updates nor deploys either application.
+Review dependency updates in separate consumer PRs. To add a namespace:
+
+1. Register the new top-level path and Worker and publish a minor release.
+2. Pin that release in `website`, resolve any conflicts, **deploy the website
+   reservation first**, and verify the deployed revision.
+3. Only then activate the new Worker's exact and descendant routes using
+   the same registry version. Keep the reservation while those routes are live.
 
 ## Local checks
 
@@ -138,7 +173,11 @@ the merge, then publishes the tested tarball with OIDC and provenance.
 To check release metadata, substitute the published version:
 
 ```sh
-npm view @hvn-oss/routing@0.0.1 version dist.integrity dist.attestations
+package=@hvn-oss/routing@0.1.0
+npm view "$package" version dist.integrity dist.attestations
+tarball=$(npm pack "$package" --silent)
+PACKED_TARBALL="$PWD/$tarball" pnpm exec vp test run tests/index.test.ts tests/lint.test.ts \
+  -t 'clean consumer|serves its typed page|checks only static Void visits|bare UI namespace'
 ```
 
 Open the provenance link on the npm version page. Match the source commit

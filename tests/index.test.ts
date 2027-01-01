@@ -3,6 +3,7 @@ import { once } from "node:events";
 import {
   mkdirSync,
   readFileSync,
+  realpathSync,
   readdirSync,
   renameSync,
   rmSync,
@@ -63,22 +64,24 @@ const sites = {
 
 function fixture(
   name: keyof typeof sites,
-  { options = "", plugin = "", styled = false, trailingSlash = true } = {},
+  { options = "", plugin = "", styled = false, trailingSlash = true, standalone = false } = {},
 ) {
   const { page, image } = sites[name];
-  const cwd = consumer();
-  for (const dependency of [
-    "void",
-    "@void/react",
-    "react",
-    "react-dom",
-    "vite",
-    "@types/react",
-    "@types/node",
-  ]) {
-    const destination = join(cwd, "node_modules", dependency);
-    mkdirSync(dirname(destination), { recursive: true });
-    symlinkSync(resolve("node_modules", dependency), destination, "dir");
+  const cwd = consumer({ standalone });
+  if (!standalone) {
+    for (const dependency of [
+      "void",
+      "@void/react",
+      "react",
+      "react-dom",
+      "vite",
+      "@types/react",
+      "@types/node",
+    ]) {
+      const destination = join(cwd, "node_modules", dependency);
+      mkdirSync(dirname(destination), { recursive: true });
+      symlinkSync(resolve("node_modules", dependency), destination, "dir");
+    }
   }
   function file(path: string, text: string) {
     const target = join(cwd, path);
@@ -348,6 +351,7 @@ test.each(["website", "ui"] as const)(
     const { cwd, page, file } = fixture(name, {
       options: `build: { assetsInlineLimit: 0, manifest: true },`,
       styled: true,
+      standalone: true,
     });
     const { image, assets } = sites[name];
     file(`public${image}`, "<svg/>");
@@ -362,8 +366,12 @@ test.each(["website", "ui"] as const)(
     );
     file(`pages${page}test.woff2`, "wOF2".repeat(1200));
     file(`pages${page}background.svg`, `<svg>${" ".repeat(5000)}</svg>`);
-    execFileSync("vp", ["build"], { cwd });
-    execFileSync("tsc", [], { cwd, stdio: "inherit" });
+    for (const dependency of ["void", "@void/react", "react", "vite", "@hvn-oss/routing"]) {
+      const path = realpathSync(join(cwd, "node_modules", dependency));
+      expect(path.startsWith(`${realpathSync(cwd)}/node_modules/`), path).toBe(true);
+    }
+    execFileSync("node_modules/.bin/vp", ["build"], { cwd });
+    execFileSync("node_modules/.bin/tsc", [], { cwd, stdio: "inherit" });
     const app = await createTestApp({ root: cwd });
     try {
       if (name === "ui") {
@@ -511,7 +519,7 @@ test("website builds fail explicitly without the supported Void page adapter", (
 }, 60_000);
 
 test("website rejects the bare UI namespace without trailing slashes", () => {
-  const { cwd, file } = fixture("website", { trailingSlash: false });
+  const { cwd, file } = fixture("website", { trailingSlash: false, standalone: true });
   file("pages/ui.tsx", component);
   expect(rejectedBuild(cwd, "pages/ui.tsx", "owned by ui")).toMatch(/\s\/ui\b(?!\/)/);
 }, 60_000);

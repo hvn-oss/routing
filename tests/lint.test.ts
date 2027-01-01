@@ -7,9 +7,11 @@ import { consumer } from "./consumer.ts";
 test.each([
   ["website", "/ui/docs?tab=a#top", "/uikit", "ui"],
   ["ui", "https://hvn-oss.com/?ref=ui#top", "/ui/", "website"],
-])("%s checks only static Void visits across applications", (app, target, local, owner) => {
-  const cwd = consumer();
-  const page = `import { useRouter as useNavigation } from "@void/react";
+])(
+  "%s checks only static Void visits across applications",
+  (app, target, local, owner) => {
+    const cwd = consumer({ standalone: true });
+    const page = `import { useRouter as useNavigation } from "@void/react";
 export function Page({ other, path }) {
   const nav = useNavigation();
   nav.visit("${target}");
@@ -18,13 +20,15 @@ export function Page({ other, path }) {
   other.visit("${target}");
   return null;
 }`;
-  const result = lint(cwd, app, page);
-  expect(result.status, result.stdout).toBe(1);
-  expect(result.stdout).toContain("Page.tsx:4:");
-  expect(result.stdout).toContain(`owned by ${owner}`);
-  expect(result.stdout).toContain("location.assign");
-  expectCleanLint(cwd, app, page.replace("nav.visit", "window.location.assign"));
-});
+    const result = lint(cwd, app, page);
+    expect(result.status, result.stdout).toBe(1);
+    expect(result.stdout).toContain("Page.tsx:4:");
+    expect(result.stdout).toContain(`owned by ${owner}`);
+    expect(result.stdout).toContain("location.assign");
+    expectCleanLint(cwd, app, page.replace("nav.visit", "window.location.assign"));
+  },
+  60_000,
+);
 
 test("namespace imports and destructured visits keep their Void identity", () => {
   const cwd = consumer();
@@ -78,6 +82,7 @@ function lint(cwd: string, app: string, source: string) {
   writeFileSync(join(cwd, "Page.tsx"), source);
   return spawnSync("oxlint", ["-c", "vite.config.ts", "--format=agent", "Page.tsx"], {
     cwd,
+    env: { ...process.env, PATH: `${cwd}/node_modules/.bin:${process.env.PATH}` },
     encoding: "utf8",
   });
 }
