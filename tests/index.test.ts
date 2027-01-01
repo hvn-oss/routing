@@ -340,7 +340,53 @@ test("website rejects the bare UI namespace without trailing slashes", () => {
   expect(rejectedBuild(cwd, "pages/ui.tsx", "owned by ui")).toMatch(/\s\/ui\b(?!\/)/);
 }, 60_000);
 
+test("website reports unsupported first-segment parameter constraints", () => {
+  const { cwd, file } = fixture("website");
+  file("pages/[slug{foo}].tsx", component);
+  rejectedBuild(cwd, "website", "pages/[slug{foo}].tsx", "/:slug{foo}/", "Unsupported", "static");
+}, 60_000);
+
 const cases = [
+  {
+    name: "website",
+    owned: "blog/docs/[...rest]",
+    dev: "[...rest]",
+    prod: "[...]",
+    path: "/*/",
+    owner: "ui",
+  },
+  {
+    name: "ui",
+    owned: "ui/docs/[...]",
+    dev: "[...]",
+    prod: "[...rest]",
+    path: "/:rest{.+}/",
+    owner: "website",
+  },
+  {
+    name: "website",
+    owned: "u[slug]i",
+    dev: "[slug]i",
+    prod: "u[slug]",
+    path: "/u[slug]/",
+    owner: "ui",
+  },
+  {
+    name: "ui",
+    owned: "ui/[slug]",
+    dev: "u[slug]",
+    prod: "[slug]i",
+    path: "/[slug]i/",
+    owner: "website",
+  },
+  {
+    name: "website",
+    owned: "blog/[slug]",
+    dev: "[slug]",
+    prod: "[slug]",
+    path: "/:slug/",
+    owner: "ui",
+  },
   {
     name: "website",
     owned: "uikit",
@@ -353,10 +399,11 @@ const cases = [
 ] as const;
 
 test.each(cases)(
-  "$name updates page diagnostics on a running dev server",
+  "$name updates page diagnostics for $dev on a running dev server",
   async ({ name, dev: conflict, owned }) => {
     const { cwd, file } = fixture(name);
     const source = `pages/${conflict}.dev.tsx`;
+    mkdirSync(dirname(join(cwd, `pages/${owned}.tsx`)), { recursive: true });
     file(source, component);
     file(`pages/${conflict}.prod.tsx`, component);
     const server = spawn(
@@ -405,12 +452,12 @@ test.each(cases)(
 );
 
 test.each(cases)(
-  "$name blocks misplaced pages and builds after correction",
+  "$name blocks misplaced pages at $prod and builds after correction",
   ({ name, prod: conflict, owned, path, owner }) => {
     const { cwd, file } = fixture(name);
     const source = `pages/${conflict}.prod.tsx`;
     file(source, component);
-    rejectedBuild(cwd, source, path, name, `owned by ${owner}`, "Move");
+    rejectedBuild(cwd, source, path, name, `owned by ${owner}`, "Move", "/ui");
     rmSync(join(cwd, source));
     file(`pages/${conflict}.dev.tsx`, component);
     file(`pages/${owned}.tsx`, component);

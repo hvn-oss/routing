@@ -42,6 +42,31 @@ export const { registry, ownerOf } = defineRegistry({
 
 export type Application = keyof typeof registry;
 
+export function patternConflict(name: Application, pattern: string) {
+  const segment = pattern.split("/", 2)[1];
+  const parameter = /^:[^{}[\]]+(?:\{\.\+\})?$/.test(segment);
+  if (segment.startsWith(":") && !parameter) return "unsupported";
+  const mixed = /^([^[]*)\[[^\]]+\](.*)$/.exec(segment);
+  if (segment === "*" || parameter || mixed) {
+    const prefix = mixed?.[1] ?? "";
+    const suffix = mixed?.[2] ?? "";
+    return (Object.keys(registry) as Application[]).find((owner) => {
+      if (owner === name) return false;
+      const { path } = registry[owner];
+      // A nonempty parameter can always reach the root's unreserved paths.
+      if (path === "/") return true;
+      const namespace = path.slice(1);
+      return (
+        namespace.length > prefix.length + suffix.length &&
+        namespace.startsWith(prefix) &&
+        namespace.endsWith(suffix)
+      );
+    });
+  }
+  const owner = ownerOf(pattern);
+  return owner === name ? undefined : owner;
+}
+
 export function registration(name: Application) {
   if (!Object.hasOwn(registry, name)) throw new Error(`Unknown application: ${name}`);
   return registry[name];

@@ -2,7 +2,7 @@ import { createRequire } from "node:module";
 import { join, normalize, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ResolvedConfig, ViteDevServer } from "vite";
-import { type Application, ownerOf } from "./registry.ts";
+import { type Application, patternConflict, registry } from "./registry.ts";
 
 async function pageScanner(name: Application, config: ResolvedConfig) {
   const { root, plugins } = config;
@@ -51,10 +51,14 @@ async function loadScanner(root: string) {
 function validatePages(name: Application, pages: { path: string; source: string }[]) {
   const errors = [];
   for (const page of pages) {
-    const owner = ownerOf(page.path);
-    if (owner !== name) {
+    const owner = patternConflict(name, page.path);
+    if (owner === "unsupported") {
       errors.push(
-        `${name}: ${page.source} declares ${page.path}, owned by ${owner}. Move the page to ${owner} or choose a path owned by ${name}.`,
+        `${name}: ${page.source} declares ${page.path}. Unsupported route pattern; use a static first segment owned by ${name}.`,
+      );
+    } else if (owner) {
+      errors.push(
+        `${name}: ${page.source} declares ${page.path}, which can match paths owned by ${owner} (${registry[owner].path}). Move or narrow the page to a path owned by ${name} (${registry[name].path}).`,
       );
     }
   }
