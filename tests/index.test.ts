@@ -82,15 +82,18 @@ function fixture(
     `import { application } from "@hvn-oss/routing";
       export const app = application("${name}");`,
   );
-  file(
-    "void.config.ts",
-    `import { defineConfig } from "void/config";
+  function routing(rules: string) {
+    file(
+      "void.config.ts",
+      `import { defineConfig } from "void/config";
       import { app } from "./app";
       export default defineConfig({
         cloudflare: { ...app.cloudflare, workers_dev: false },
-        routing: { typedRoutes: true, trailingSlash: ${trailingSlash} },
+        routing: { typedRoutes: true, trailingSlash: ${trailingSlash}, ${rules} },
       });`,
-  );
+    );
+  }
+  routing("");
   file(
     "vite.config.ts",
     `import { defineConfig } from "vite";
@@ -126,7 +129,7 @@ function fixture(
       // @ts-expect-error Void's generated routes must reject unknown links
       <Link href="/missing/">Missing</Link>;`,
   );
-  return { cwd, file, page };
+  return { cwd, file, page, routing };
 }
 
 function rejectedBuild(cwd: string, ...details: string[]) {
@@ -137,14 +140,73 @@ function rejectedBuild(cwd: string, ...details: string[]) {
   return log;
 }
 
+test("website can redirect but cannot rewrite a legacy URL to ui", () => {
+  const { cwd, routing } = fixture("website");
+  routing(`rewrites: { "/old/:id": "/ui/:id" }`);
+  rejectedBuild(
+    cwd,
+    "website",
+    "void.config.ts",
+    "rewrites",
+    "/old/:id",
+    "/ui/:id",
+    "owned by ui",
+    "redirect",
+  );
+  routing(`redirects: { "/old/:id": { to: "/ui/:id", status: 301 }, "/away": "https://example.org/" },
+    rewrites: { "/archive/*": "/blog/:splat" }`);
+  execFileSync("vp", ["build"], { cwd });
+}, 60_000);
+
+test("ui checks shared-domain redirect sources and fallback substitutions", () => {
+  const { cwd, routing } = fixture("ui");
+  routing(`redirects: { "https://HVN-OSS.com/:section/old": "/ui/" }`);
+  rejectedBuild(cwd, "redirects", "/:section/old", "owned by website");
+  routing(`fallbacks: { "/ui/:rest*": "/:rest" }`);
+  rejectedBuild(cwd, "fallbacks", "/:rest", "owned by website");
+  routing(`redirects: { "https://hvn-ui.example.workers.dev/*": "https://hvn-oss.com/ui/" },
+    fallbacks: { "/ui/old/:rest*": "/ui/:rest" }`);
+  execFileSync("vp", ["build"], { cwd });
+}, 60_000);
+
+test("authored directives check sources and both kinds of internal rewrite", () => {
+  const { cwd, file } = fixture("website", { options: 'publicDir: "static",' });
+  const directives = (text: string) => file("static/_redirects", `# Legacy links\n${text}`);
+  directives("/ui/* /docs/:splat 301");
+  rejectedBuild(cwd, "static/_redirects:2", "/ui/*", "owned by ui");
+  directives("/docs/* /ui/:splat 200!");
+  rejectedBuild(cwd, "static/_redirects:2", "/ui/:splat", "owned by ui");
+  directives("/docs/:name /:name 200");
+  rejectedBuild(cwd, "/:name", "owned by ui");
+  directives("/docs/* /ui/:splat 301\n/old/:name /docs/:name 200\n/away https://example.org/");
+  execFileSync("vp", ["build"], { cwd });
+}, 60_000);
+
+test("rule captures cannot construct another namespace or escape an owned prefix", () => {
+  const { cwd, file } = fixture("website");
+  const reject = (line: string, reason: string) => {
+    file("public/_redirects", line);
+    rejectedBuild(cwd, "website", "_redirects:1", reason);
+  };
+  reject("/u:id /docs 301", "owned by ui");
+  reject("/docs/:id /u:id 200", "owned by ui");
+  reject("/ui* /docs 302", "owned by ui");
+  reject("/docs/* /docs/../ui/:splat 200", "unsupported");
+  reject("/docs/* /docs/:unknown 200", "unsupported");
+  reject("/docs/* https://example.org/ 200", "unsupported");
+  reject("https://*.example.org/* /docs 301", "unsupported");
+  file("public/_redirects", "/post-:slug /docs/:slug 301\n/uikit* /docs 301");
+  execFileSync("vp", ["build"], { cwd });
+}, 60_000);
+
 test("website rejects public files claimed by ui", () => {
   const { cwd, file } = fixture("website", { options: 'publicDir: "static",' });
   file("static/ui/logo.svg", "<svg/>");
   rejectedBuild(cwd, "static/ui/logo.svg", "/ui/logo.svg", "website", "owned by ui", "Move");
 }, 60_000);
 
-test("ui dev reports public claims at startup and recovers after edits", async () => {
-  const { cwd, file } = fixture("ui");
+test("ui dev reports public claims and routing rules and recovers after edits", async () => {
+  const { cwd, file, routing } = fixture("ui");
   file("public/logo.svg", "<svg/>");
   // Void resolves the project from process.cwd(), even with an explicit Vite root.
   file(
@@ -173,6 +235,17 @@ test("ui dev reports public claims at startup and recovers after edits", async (
     await expect.poll(async () => (await request()).status).toBe(200);
     file("public/outside.svg", "<svg/>");
     await expect.poll(async () => (await request()).text()).toContain("/outside.svg");
+    rmSync(join(cwd, "public/outside.svg"));
+    file("public/_redirects", "/ui/old /outside 200");
+    await expect.poll(async () => (await request()).text()).toContain("public/_redirects:1");
+    file("public/_redirects", "https://hvn-ui.example.workers.dev/* https://hvn-oss.com/ui/ 301");
+    await expect.poll(async () => (await request()).status).toBe(200);
+    routing(`redirects: { "/outside": "/ui/" }`);
+    await expect
+      .poll(async () => (await request()).text(), { timeout: 10000 })
+      .toContain("routing.redirects");
+    routing(`redirects: { "/ui/old": "/" }`);
+    await expect.poll(async () => (await request()).status, { timeout: 10000 }).toBe(200);
   } finally {
     if (server.connected) server.disconnect();
     await exited;

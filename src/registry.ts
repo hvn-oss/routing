@@ -54,22 +54,33 @@ export function patternConflict(name: Application, pattern: string): PatternConf
   if (segment === "*" || parameter || mixed) {
     const prefix = mixed?.[1] ?? "";
     const suffix = mixed?.[2] ?? "";
-    const owner = (Object.keys(registry) as Application[]).find((owner) => {
-      if (owner === name) return false;
-      const { path } = registry[owner];
-      // A nonempty parameter can always reach the root's unreserved paths.
-      if (path === "/") return true;
-      const namespace = path.slice(1);
-      return (
-        namespace.length > prefix.length + suffix.length &&
-        namespace.startsWith(prefix) &&
-        namespace.endsWith(suffix)
-      );
-    });
-    return owner && { kind: "overlap", owner };
+    return captureConflict(name, prefix, suffix, false);
   }
   const owner = ownerOf(pattern);
   return owner === name ? undefined : { kind: "overlap", owner };
+}
+
+export function captureConflict(
+  name: Application,
+  prefix: string,
+  suffix: string,
+  splat: boolean,
+): PatternConflict | undefined {
+  const owner = (Object.keys(registry) as Application[]).find((owner) => {
+    if (owner === name) return false;
+    const { path } = registry[owner];
+    // A nonempty parameter can always reach the root's unreserved paths.
+    if (path === "/") return true;
+    const namespace = path.slice(1);
+    // A splat may be empty or consume a slash and push the suffix into a descendant.
+    if (splat) return namespace.startsWith(prefix);
+    return (
+      namespace.length > prefix.length + suffix.length &&
+      namespace.startsWith(prefix) &&
+      namespace.endsWith(suffix)
+    );
+  });
+  return owner && { kind: "overlap", owner };
 }
 
 export function registration(name: Application) {

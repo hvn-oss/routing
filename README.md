@@ -43,6 +43,19 @@ capture `/ui/`. Narrow the route to `pages/blog/[slug].tsx` or use a
 disjoint pattern such as `pages/post-[slug].tsx`. In `ui`, keep parameters
 and catch-alls under `pages/ui/`, for example `pages/ui/docs/[...rest].tsx`.
 
+## Redirects and rewrites
+
+The plugin checks `routing.redirects`, `routing.rewrites`, `routing.fallbacks`
+and the public directory's `_redirects`. Only claim sources your application
+owns. A literal HTTPS source on another host, such as
+`https://hvn-ui.example.workers.dev/*`, can redirect to `https://hvn-oss.com/ui/`
+without claiming `/*` on the shared domain.
+
+On `website`, `/old/:id /ui/:id 301` can send visitors to UI. Changing the
+status to `200` (fallback) or `200!` (forced rewrite) fails the build because
+the website Worker cannot serve `/ui/:id`. Keep substitutions in whole
+segments under an owned prefix, e.g. `/old/* /docs/:splat 200`.
+
 ## React navigation
 
 Enable the Oxlint rule in Vite+ and run `vp lint` before deploying:

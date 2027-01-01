@@ -2,6 +2,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
 import { checkProductionPages, watchPages } from "./pages.ts";
+import { configRuleError, directiveError } from "./rules.ts";
 import { type Application, assetsDirectory, ownerOf, registry } from "./registry.ts";
 
 const directives = new Set(["_headers", "_redirects", ".assetsignore"]);
@@ -66,15 +67,21 @@ export function routingPlugin(name: Application): Plugin {
         );
         if (error) this.error(error);
       }
-      const error = directoryError(name, root, clientRoot, metadata);
+      const error =
+        directiveError(name, root, clientRoot) ?? directoryError(name, root, clientRoot, metadata);
       if (error) this.error(error);
     },
     async configureServer({ config, middlewares, watcher, ws }) {
       await watchPages(name, config, watcher);
-      if (!config.publicDir) return;
+      // Void restarts Vite when the config or one of its imports changes.
+      const configured = await configRuleError(name, config.root);
+      if (!config.publicDir && !configured) return;
       let error: string | undefined;
       function refresh() {
-        const next = directoryError(name, config.root, config.publicDir);
+        const next =
+          configured ??
+          directiveError(name, config.root, config.publicDir) ??
+          directoryError(name, config.root, config.publicDir);
         if (next === error) return;
         error = next;
         if (error) {
@@ -84,7 +91,7 @@ export function routingPlugin(name: Application): Plugin {
           ws.send({ type: "full-reload" });
         }
       }
-      watcher.add(config.publicDir);
+      if (config.publicDir) watcher.add(config.publicDir);
       watcher.on("all", (_, file) => {
         if (file === config.publicDir || file.startsWith(`${config.publicDir}/`)) refresh();
       });
@@ -96,7 +103,7 @@ export function routingPlugin(name: Application): Plugin {
         res.end(error);
       });
     },
-    configResolved(config) {
+    async configResolved(config) {
       const build = config.environments.client.build;
       if (config.command === "build" && !build.write) {
         throw new Error(
@@ -125,7 +132,13 @@ export function routingPlugin(name: Application): Plugin {
         const error = directoryError(name, config.root, config.publicDir);
         if (error) throw new Error(error);
       }
-      if (config.command === "build") return checkProductionPages(name, config);
+      if (config.command === "build") {
+        await checkProductionPages(name, config);
+        const error =
+          (await configRuleError(name, config.root)) ??
+          directiveError(name, config.root, config.publicDir);
+        if (error) throw new Error(error);
+      }
     },
   };
 }
