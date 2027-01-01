@@ -37,6 +37,43 @@ serves `/ui/`; the `hvn-ui` Worker owns `/ui` and `/ui/*` and serves
 client assets under `/ui/assets/`. The `website` Worker owns the custom
 domain and serves `/assets/`. Visibility and trailing slashes are local choices.
 
+## React navigation
+
+Enable the Oxlint rule in Vite+ and run `vp lint` before deploying:
+
+```ts
+// vite.config.ts
+import { routingLint } from "@hvn-oss/routing/lint";
+import { defineConfig } from "vite-plus";
+
+export default defineConfig({ lint: routingLint("website") }); // or "ui"
+```
+
+Keep Void client navigation within the current application. Crossing to a
+different Worker requires a document load. For example, on the website:
+
+```tsx
+<Link href="/uikit" />                    // website: client navigation
+<Link href="/ui/?tab=docs#intro" />       // error: owned by ui
+<Link href="/ui/?tab=docs#intro" reloadDocument /> // OK
+<a href="/ui/">UI</a>                     // OK
+```
+
+For programmatic navigation, replace `router.visit("/ui/")` with
+`window.location.assign("/ui/")`. The same rule applies in reverse from UI.
+
+The rule recognizes `Link` and `useRouter` from `@void/react`, including
+named aliases and namespace imports. It checks explicit `href` props and the
+first argument of `useRouter().visit(...)`, `const router = useRouter()`
+followed by `router.visit(...)`, and `const { visit } = useRouter()` (including
+renamed bindings). `reloadDocument={false}` still uses client navigation.
+
+Destinations must be string literals or templates without substitutions,
+starting with `/` or specifying the `https://hvn-oss.com` origin. Queries
+and fragments do not affect ownership. Other origins, page-relative paths,
+computed destinations, props supplied through spreads, and custom wrappers
+are outside the check. Tested with Void 1.22, Vite+ 1.12 and Oxlint 1.99.
+
 ## Local checks
 
 Use Node 26 and pnpm 12.31.0. Run `pnpm install --frozen-lockfile`,

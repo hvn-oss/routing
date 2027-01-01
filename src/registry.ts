@@ -1,5 +1,7 @@
 type Registration = { worker: string; path: string };
 
+export const domain = "hvn-oss.com";
+
 export function assetsDirectory(path: string) {
   return path === "/" ? "assets" : `${path.slice(1)}/assets`;
 }

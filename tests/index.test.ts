@@ -1,31 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createTestApp } from "void/testing";
-import { expect, onTestFinished, test } from "vite-plus/test";
-
-function consumer() {
-  const cwd = mkdtempSync(join(tmpdir(), "routing-consumer-"));
-  onTestFinished(() => rmSync(cwd, { recursive: true, force: true }));
-  const target =
-    process.env.PACKED_TARBALL ??
-    join(
-      cwd,
-      execFileSync("npm", ["pack", "--silent", "--pack-destination", cwd], {
-        encoding: "utf8",
-      }).trim(),
-    );
-  writeFileSync(join(cwd, "package.json"), '{"private":true,"type":"module"}');
-  execFileSync(
-    "npm",
-    ["install", "--offline", "--ignore-scripts", "--no-audit", "--no-fund", target],
-    {
-      cwd,
-    },
-  );
-  return cwd;
-}
+import { expect, test } from "vite-plus/test";
+import { consumer } from "./consumer.ts";
 
 test("a clean consumer selects a registered Worker by typed identity", () => {
   const cwd = consumer();
@@ -33,6 +11,10 @@ test("a clean consumer selects a registered Worker by typed identity", () => {
     join(cwd, "consumer.mts"),
     `
       import { application } from "@hvn-oss/routing";
+      import { routingLint } from "@hvn-oss/routing/lint";
+      routingLint("ui");
+      // @ts-expect-error the lint configuration uses the same application identities
+      if (false) routingLint("missing");
       const site = application("website");
       const ui = application("ui");
       console.log(JSON.stringify([site.cloudflare, ui.cloudflare]));

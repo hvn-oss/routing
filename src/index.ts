@@ -1,6 +1,4 @@
-import { assetsDirectory, registry } from "./registry.ts";
-
-const domain = "hvn-oss.com";
+import { assetsDirectory, domain, registry } from "./registry.ts";
 
 export function application(name: keyof typeof registry) {
   if (!Object.hasOwn(registry, name)) throw new Error(`Unknown application: ${name}`);
