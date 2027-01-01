@@ -1,6 +1,6 @@
 {
   "name": "@hvn-oss/routing",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "description": "Cloudflare routes and Vite client asset configuration for hvn-oss.com.",
   "homepage": "https://github.com/hvn-oss/routing#readme",
   "bugs": {
