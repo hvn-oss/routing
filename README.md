@@ -43,6 +43,13 @@ capture `/ui/`. Narrow the route to `pages/blog/[slug].tsx` or use a
 disjoint pattern such as `pages/post-[slug].tsx`. In `ui`, keep parameters
 and catch-alls under `pages/ui/`, for example `pages/ui/docs/[...rest].tsx`.
 
+The same checks apply to HTTP and WebSocket endpoints, even without a page.
+For example, `routes/api/items/[id].ts` belongs to `website`, while
+`routes/ui/rooms/[id].ws.ts` belongs to `ui`. Void 1.22's route scanner
+reads the configured source directory on startup and after route changes.
+The plugin respects `.dev` and `.prod` suffixes and fails the build if it
+cannot verify endpoint discovery.
+
 ## Redirects and rewrites
 
 The plugin checks `routing.redirects`, `routing.rewrites`, `routing.fallbacks`

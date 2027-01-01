@@ -1,7 +1,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join, posix, relative, resolve } from "node:path";
 import type { Plugin } from "vite";
-import { checkProductionPages, watchPages } from "./pages.ts";
+import { checkProductionRoutes, watchRoutes } from "./routes.ts";
 import { configRuleError, directiveError } from "./rules.ts";
 import { type Application, assetsDirectory, ownerOf, registry } from "./registry.ts";
 
@@ -73,7 +73,7 @@ export function routingPlugin(name: Application): Plugin {
       if (error) this.error(error);
     },
     async configureServer({ config, middlewares, watcher, ws }) {
-      await watchPages(name, config, watcher);
+      await watchRoutes(name, config, watcher);
       // Void restarts Vite when the config or one of its imports changes.
       const configured = await configRuleError(name, config.root);
       if (!config.publicDir && !configured) return;
@@ -127,7 +127,7 @@ export function routingPlugin(name: Application): Plugin {
         );
       }
       if (config.command === "build") {
-        await checkProductionPages(name, config);
+        await checkProductionRoutes(name, config);
         const error =
           (await configRuleError(name, config.root)) ??
           (build.copyPublicDir ? directoryError : directiveError)(

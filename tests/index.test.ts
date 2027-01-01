@@ -400,6 +400,75 @@ test.each(["website", "ui"] as const)(
 );
 const component = "export default function Page() { return null; }";
 
+const http = `export function GET() { return new Response("ready"); }`;
+const socket = `import { defineWebSocket } from "void/ws";
+const message = { "~standard": { version: 1, vendor: "fixture", validate: (value) => ({ value }) } };
+export default defineWebSocket({
+  messages: { client: message, server: message },
+  onConnect: ({ socket }) => socket.send("connected")
+});`;
+
+test.each([
+  ["website", "(api)/ui/status", "/ui/status", "ui"],
+  ["ui", "status", "/status", "website"],
+  ["website", "[slug]/chat", "/:slug/chat", "ui"],
+  ["ui", "[slug]/chat", "/:slug/chat", "website"],
+  ["website", "[...rest]", "/:rest{.+}", "ui"],
+  ["ui", "[...]", "/*", "website"],
+] as const)(
+  "%s blocks server-only endpoints at %s",
+  (name, path, pattern, owner) => {
+    const { cwd, file } = fixture(name);
+    for (const [kind, extension, handler] of [
+      ["HTTP", "ts", http],
+      ["WebSocket", "ws.ts", socket],
+    ]) {
+      const source = `routes/${path}.prod.${extension}`;
+      file(source, handler);
+      rejectedBuild(cwd, name, kind, source, pattern, `owned by ${owner}`, "Move");
+      rmSync(join(cwd, source));
+    }
+  },
+  60_000,
+);
+
+test.each(["website", "ui"] as const)(
+  "%s serves owned HTTP and WebSocket endpoints without pages",
+  async (name) => {
+    const { cwd, file, page } = fixture(name);
+    const prefix = `${page}api`;
+    file(`routes${prefix}/status.ts`, http);
+    file(`routes${prefix}/items/[id].ts`, http);
+    file(`routes${prefix}/live.ws.ts`, socket);
+    file(`routes${prefix}/rooms/[id].ws.ts`, socket);
+    const outside = name === "website" ? "/ui" : "/other";
+    file(`routes${outside}/debug.dev.ts`, http);
+    file(`routes${outside}/debug.dev.ws.ts`, socket);
+    execFileSync("vp", ["build"], { cwd });
+    const app = await createTestApp({ root: cwd });
+    try {
+      for (const path of ["status", "items/123"]) {
+        const response = await app.fetch(`${prefix}/${path}`);
+        expect(await response.text()).toBe("ready");
+      }
+      for (const path of ["live", "rooms/123"]) {
+        const url = new URL(`${prefix}/${path}`, app.url);
+        url.protocol = "ws:";
+        const client = new WebSocket(url);
+        try {
+          const [message] = await once(client, "message", { signal: AbortSignal.timeout(5000) });
+          expect(message.data).toContain("connected");
+        } finally {
+          client.close();
+        }
+      }
+    } finally {
+      await app.dispose();
+    }
+  },
+  60_000,
+);
+
 test("website builds fail explicitly without the supported Void page adapter", () => {
   const { cwd, file } = fixture("website");
   file(
@@ -408,7 +477,7 @@ test("website builds fail explicitly without the supported Void page adapter", (
     export default { plugins: [app.plugin] };`,
   );
   file("index.html", "<title>Website</title>");
-  rejectedBuild(cwd, "website", "Void page discovery", "voidReact()");
+  rejectedBuild(cwd, "website", "Void page discovery", "HTTP", "WebSocket", "voidReact()");
 }, 60_000);
 
 test("website rejects the bare UI namespace without trailing slashes", () => {
@@ -483,6 +552,65 @@ const cases = [
   { name: "ui", owned: "ui/about", dev: "about", prod: "about", path: "/about/", owner: "website" },
 ] as const;
 
+function devFeedback(cwd: string) {
+  const server = spawn(
+    process.execPath,
+    [
+      "--input-type=module",
+      "-e",
+      `
+    import { createServer } from "vite";
+    const server = await createServer({ server: { port: 0 } });
+    await server.listen();
+    console.log("server started");
+  `,
+    ],
+    { cwd },
+  );
+  onTestFinished(() => {
+    server.kill();
+  });
+  let output = "";
+  for (const pipe of [server.stdout, server.stderr]) {
+    pipe.on("data", (chunk) => {
+      output += chunk;
+    });
+  }
+  async function feedback(...messages: string[]) {
+    await vi.waitFor(
+      () => {
+        for (const message of messages) expect(output).toContain(message);
+      },
+      { timeout: 10_000 },
+    );
+    output = "";
+  }
+  return feedback;
+}
+
+test.each([
+  ["website", "HTTP", "[slug]/status.dev.ts", "blog/status.ts", http, "ui"],
+  ["ui", "WebSocket", "[...rest].dev.ws.ts", "ui/chat.ws.ts", socket, "website"],
+] as const)(
+  "%s updates server-only %s diagnostics during development",
+  async (name, kind, path, owned, handler, owner) => {
+    const { cwd, file } = fixture(name);
+    const source = `routes/${path}`;
+    const destination = join(cwd, "routes", owned);
+    mkdirSync(dirname(destination), { recursive: true });
+    file(source, handler);
+    const feedback = devFeedback(cwd);
+    await feedback("server started", source, kind, `owned by ${owner}`);
+    renameSync(join(cwd, source), destination);
+    await feedback("Route ownership restored");
+    file(source, handler);
+    await feedback(source, kind, `owned by ${owner}`);
+    rmSync(join(cwd, source));
+    await feedback("Route ownership restored");
+  },
+  60_000,
+);
+
 test.each([...cases, { name: "website", dev: "u*", owned: "post-[slug]" } as const])(
   "$name updates page diagnostics for $dev on a running dev server",
   async ({ name, dev: conflict, owned }) => {
@@ -492,48 +620,17 @@ test.each([...cases, { name: "website", dev: "u*", owned: "post-[slug]" } as con
     mkdirSync(dirname(destination), { recursive: true });
     file(source, component);
     file(`pages/${conflict}.prod.tsx`, component);
-    const server = spawn(
-      process.execPath,
-      [
-        "--input-type=module",
-        "-e",
-        `
-    import { createServer } from "vite";
-    const server = await createServer({ server: { port: 0 } });
-    await server.listen();
-    console.log("server started");
-  `,
-      ],
-      { cwd },
-    );
-    onTestFinished(() => {
-      server.kill();
-    });
-    let output = "";
-    for (const pipe of [server.stdout, server.stderr]) {
-      pipe.on("data", (chunk) => {
-        output += chunk;
-      });
-    }
-    async function feedback(...messages: string[]) {
-      await vi.waitFor(
-        () => {
-          for (const message of messages) expect(output).toContain(message);
-        },
-        { timeout: 10_000 },
-      );
-      output = "";
-    }
+    const feedback = devFeedback(cwd);
     const diagnostic = conflict === "u*" ? "Unsupported route pattern" : "owned by";
     await feedback("server started", source, diagnostic);
     renameSync(join(cwd, source), destination);
-    await feedback("Page ownership restored");
+    await feedback("Route ownership restored");
     file(source, component);
     await feedback(source, diagnostic);
     file(source, `${component}\n`);
     await feedback(source, diagnostic);
     rmSync(join(cwd, source));
-    await feedback("Page ownership restored");
+    await feedback("Route ownership restored");
   },
   60_000,
 );
