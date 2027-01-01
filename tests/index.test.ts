@@ -1,6 +1,14 @@
 import { execFileSync, fork, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createTestApp } from "void/testing";
 import { expect, onTestFinished, test, vi } from "vite-plus/test";
@@ -469,6 +477,28 @@ test.each(["website", "ui"] as const)(
   60_000,
 );
 
+test("website rejects ambiguous endpoint discovery even with working Void pages", () => {
+  const { cwd, file } = fixture("website");
+  // Mirror the installed distribution with a second scanner chunk, as can
+  // happen after an incomplete upgrade. Never modify the shared installation.
+  const local = join(cwd, "node_modules/void");
+  rmSync(local);
+  mkdirSync(join(local, "dist"), { recursive: true });
+  symlinkSync(resolve("node_modules/void/package.json"), join(local, "package.json"));
+  for (const entry of readdirSync("node_modules/void/dist")) {
+    if (entry === "config-entry.mjs") {
+      file(
+        `node_modules/void/dist/${entry}`,
+        readFileSync(`node_modules/void/dist/${entry}`, "utf8"),
+      );
+      continue;
+    }
+    symlinkSync(resolve("node_modules/void/dist", entry), join(local, "dist", entry));
+  }
+  file("node_modules/void/dist/scan-deadbeef.mjs", "export {};");
+  rejectedBuild(cwd, "website", "HTTP/WebSocket discovery failed", "Void 1.22");
+}, 60_000);
+
 test("website builds fail explicitly without the supported Void page adapter", () => {
   const { cwd, file } = fixture("website");
   file(
@@ -588,25 +618,57 @@ function devFeedback(cwd: string) {
   return feedback;
 }
 
+async function checkRouteChanges(
+  { cwd, file }: ReturnType<typeof fixture>,
+  source: string,
+  owned: string,
+  content: string,
+  ...diagnostics: string[]
+) {
+  const destination = join(cwd, owned);
+  mkdirSync(dirname(destination), { recursive: true });
+  file(source, content);
+  const feedback = devFeedback(cwd);
+  async function routeTypes(hasSource: boolean, hasOwned: boolean) {
+    if (!source.startsWith("routes/")) return;
+    await vi.waitFor(
+      () => {
+        const types = readFileSync(join(cwd, ".void/routes.d.ts"), "utf8");
+        expect(types.includes(source)).toBe(hasSource);
+        expect(types.includes(owned)).toBe(hasOwned);
+      },
+      { timeout: 10_000 },
+    );
+  }
+  await feedback("server started", source, ...diagnostics);
+  await routeTypes(true, false);
+  renameSync(join(cwd, source), destination);
+  await feedback("Route ownership restored");
+  await routeTypes(false, true);
+  file(source, content);
+  await feedback(source, ...diagnostics);
+  await routeTypes(true, true);
+  file(source, `${content}\n`);
+  await feedback(source, ...diagnostics);
+  rmSync(join(cwd, source));
+  await feedback("Route ownership restored");
+  await routeTypes(false, true);
+}
+
 test.each([
   ["website", "HTTP", "[slug]/status.dev.ts", "blog/status.ts", http, "ui"],
   ["ui", "WebSocket", "[...rest].dev.ws.ts", "ui/chat.ws.ts", socket, "website"],
 ] as const)(
   "%s updates server-only %s diagnostics during development",
   async (name, kind, path, owned, handler, owner) => {
-    const { cwd, file } = fixture(name);
-    const source = `routes/${path}`;
-    const destination = join(cwd, "routes", owned);
-    mkdirSync(dirname(destination), { recursive: true });
-    file(source, handler);
-    const feedback = devFeedback(cwd);
-    await feedback("server started", source, kind, `owned by ${owner}`);
-    renameSync(join(cwd, source), destination);
-    await feedback("Route ownership restored");
-    file(source, handler);
-    await feedback(source, kind, `owned by ${owner}`);
-    rmSync(join(cwd, source));
-    await feedback("Route ownership restored");
+    await checkRouteChanges(
+      fixture(name),
+      `routes/${path}`,
+      `routes/${owned}`,
+      handler,
+      kind,
+      `owned by ${owner}`,
+    );
   },
   60_000,
 );
@@ -614,23 +676,16 @@ test.each([
 test.each([...cases, { name: "website", dev: "u*", owned: "post-[slug]" } as const])(
   "$name updates page diagnostics for $dev on a running dev server",
   async ({ name, dev: conflict, owned }) => {
-    const { cwd, file } = fixture(name);
-    const source = `pages/${conflict}.dev.tsx`;
-    const destination = join(cwd, `pages/${owned}.tsx`);
-    mkdirSync(dirname(destination), { recursive: true });
-    file(source, component);
-    file(`pages/${conflict}.prod.tsx`, component);
-    const feedback = devFeedback(cwd);
+    const app = fixture(name);
+    app.file(`pages/${conflict}.prod.tsx`, component);
     const diagnostic = conflict === "u*" ? "Unsupported route pattern" : "owned by";
-    await feedback("server started", source, diagnostic);
-    renameSync(join(cwd, source), destination);
-    await feedback("Route ownership restored");
-    file(source, component);
-    await feedback(source, diagnostic);
-    file(source, `${component}\n`);
-    await feedback(source, diagnostic);
-    rmSync(join(cwd, source));
-    await feedback("Route ownership restored");
+    await checkRouteChanges(
+      app,
+      `pages/${conflict}.dev.tsx`,
+      `pages/${owned}.tsx`,
+      component,
+      diagnostic,
+    );
   },
   60_000,
 );

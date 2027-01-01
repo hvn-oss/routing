@@ -22,24 +22,37 @@ async function routeScanner(name: Application, config: ResolvedConfig) {
     throw new Error(`${context}. Run Vite from the application root with a matching Vite root.`);
   }
   const discoveryError = (cause: unknown) => new Error(`${context}: ${cause}`, { cause });
-  const { scanPages, pagesDir } = await loadScanner(root).catch((cause) => {
+  const { scanPages, pagesDir } = await loadPageScanner(root).catch((cause) => {
     throw discoveryError(cause);
   });
   // Void resolves both conventions under the configured sourceDir.
   const routesDir = join(dirname(pagesDir), "routes");
+  const endpointError = (cause: unknown) =>
+    new Error(
+      `${name}: Void HTTP/WebSocket discovery failed in ${routesDir}. Check Void 1.22 compatibility: ${cause}`,
+      { cause },
+    );
+  const scanEndpoints = await loadEndpointScanner(root, routesDir).catch((cause) => {
+    throw endpointError(cause);
+  });
   return {
     directories: [pagesDir, routesDir],
     async scan(environment: Environment) {
-      const server = await endpoints(name, root, routesDir, environment);
+      let endpointClaims;
+      try {
+        endpointClaims = scanEndpoints(environment);
+      } catch (cause) {
+        throw endpointError(cause);
+      }
       try {
         const { pages } = await scanPages(root, { pagesDir, environment });
-        const documents = pages.map(({ pattern, componentPath }) => {
+        const pageClaims = pages.map(({ pattern, componentPath }) => {
           if (!pattern.startsWith("/") || !componentPath)
             throw new Error("Unsupported Void page metadata");
-          const source = relative(root, join(pagesDir, componentPath)).split(sep).join("/");
+          const source = sourcePath(root, pagesDir, componentPath);
           return { path: pattern, source, kind: "page" };
         });
-        return [...documents, ...server];
+        return [...pageClaims, ...endpointClaims];
       } catch (cause) {
         throw discoveryError(cause);
       }
@@ -47,7 +60,11 @@ async function routeScanner(name: Application, config: ResolvedConfig) {
   };
 }
 
-async function loadScanner(root: string) {
+function sourcePath(root: string, directory: string, file: string) {
+  return relative(root, join(directory, file)).split(sep).join("/");
+}
+
+async function loadPageScanner(root: string) {
   const entry = createRequire(join(root, "package.json")).resolve("void/pages");
   const { scanPages, resolvePagesDir }: typeof import("void/pages") = await import(
     pathToFileURL(entry).href
@@ -60,27 +77,26 @@ type Endpoint = { pattern: string; env: Environment | null };
 
 // Void 1.22 ships its server filename parsers alongside scanPages, but
 // doesn't re-export them from void/pages. Read source, never cached route types.
-async function endpoints(
-  name: Application,
-  root: string,
-  routesDir: string,
-  environment: Environment,
-) {
-  try {
-    const dist = dirname(createRequire(join(root, "package.json")).resolve("void/config"));
-    const chunks = readdirSync(dist).filter((file) => /^scan-[\da-f]+\.mjs$/.test(file));
-    if (chunks.length !== 1) throw new Error("Cannot locate Void's route scanner");
-    const {
-      listRouteFiles,
-      parseRouteFilename,
-      parseWebSocketFilename,
-    }: {
-      listRouteFiles(dir: string): string[];
-      parseRouteFilename(file: string): Endpoint;
-      parseWebSocketFilename(file: string): Endpoint;
-    } = await import(pathToFileURL(join(dist, chunks[0])).href);
-    if (typeof parseRouteFilename !== "function" || typeof parseWebSocketFilename !== "function")
-      throw new Error("Unsupported Void route parsers");
+async function loadEndpointScanner(root: string, routesDir: string) {
+  const dist = dirname(createRequire(join(root, "package.json")).resolve("void/config"));
+  const chunks = readdirSync(dist).filter((file) => /^scan-[\da-f]+\.mjs$/.test(file));
+  if (chunks.length !== 1) throw new Error("Cannot locate Void's route scanner");
+  const {
+    listRouteFiles,
+    parseRouteFilename,
+    parseWebSocketFilename,
+  }: {
+    listRouteFiles(dir: string): string[];
+    parseRouteFilename(file: string): Endpoint;
+    parseWebSocketFilename(file: string): Endpoint;
+  } = await import(pathToFileURL(join(dist, chunks[0])).href);
+  if (
+    typeof listRouteFiles !== "function" ||
+    typeof parseRouteFilename !== "function" ||
+    typeof parseWebSocketFilename !== "function"
+  )
+    throw new Error("Unsupported Void route parsers");
+  return (environment: Environment) => {
     const claims = [];
     for (const file of listRouteFiles(routesDir)) {
       const socket = /\.ws\.[^.]+$/.test(file);
@@ -88,16 +104,11 @@ async function endpoints(
       if (!pattern.startsWith("/") || ![null, "dev", "prod"].includes(env))
         throw new Error(`Unsupported route metadata for ${file}`);
       if (env && env !== environment) continue;
-      const source = relative(root, join(routesDir, file)).split(sep).join("/");
+      const source = sourcePath(root, routesDir, file);
       claims.push({ path: pattern, source, kind: socket ? "WebSocket endpoint" : "HTTP endpoint" });
     }
     return claims;
-  } catch (cause) {
-    throw new Error(
-      `${name}: Void HTTP/WebSocket discovery failed in ${routesDir}. Check Void 1.22 compatibility: ${cause}`,
-      { cause },
-    );
-  }
+  };
 }
 
 function validateRoutes(
