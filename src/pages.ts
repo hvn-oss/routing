@@ -1,12 +1,10 @@
 import { createRequire } from "node:module";
-import { join, relative, sep } from "node:path";
+import { join, normalize, relative, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { ResolvedConfig, ViteDevServer } from "vite";
 import { type Application, ownerOf } from "./registry.ts";
 
-type PageConfig = { root: string; plugins: readonly { name: string }[] };
-
-async function pageScanner(name: Application, config: PageConfig) {
+async function pageScanner(name: Application, config: ResolvedConfig) {
   const { root, plugins } = config;
   const context = `${name}: Void page discovery failed in ${root}`;
   if (
@@ -17,7 +15,7 @@ async function pageScanner(name: Application, config: PageConfig) {
     throw new Error(`${context}. Configure voidPlugin() and voidReact() for Void 1.22.`);
   }
   // Void React resolves its pages from the working directory, not Vite's root.
-  if (root !== process.cwd()) {
+  if (relative(process.cwd(), root) !== "") {
     throw new Error(`${context}. Run Vite from the application root with a matching Vite root.`);
   }
   const discoveryError = (cause: unknown) => new Error(`${context}: ${cause}`, { cause });
@@ -32,7 +30,8 @@ async function pageScanner(name: Application, config: PageConfig) {
         return pages.map(({ pattern, componentPath }) => {
           if (!pattern.startsWith("/") || !componentPath)
             throw new Error("Unsupported Void page metadata");
-          return { path: pattern, source: relative(root, join(pagesDir, componentPath)) };
+          const source = relative(root, join(pagesDir, componentPath)).split(sep).join("/");
+          return { path: pattern, source };
         });
       } catch (cause) {
         throw discoveryError(cause);
@@ -67,7 +66,11 @@ export async function checkProductionPages(name: Application, config: ResolvedCo
   validatePages(name, await scanner.scan("prod"));
 }
 
-export async function watchPages(name: Application, config: ResolvedConfig, watcher: ViteDevServer["watcher"]) {
+export async function watchPages(
+  name: Application,
+  config: ResolvedConfig,
+  watcher: ViteDevServer["watcher"],
+) {
   const { logger } = config;
   const scanner = await pageScanner(name, config);
   let invalid = false;
@@ -83,7 +86,8 @@ export async function watchPages(name: Application, config: ResolvedConfig, watc
   }
   let pending = check();
   watcher.on("all", (_, file) => {
-    if (file === scanner.pagesDir || file.startsWith(scanner.pagesDir + sep)) {
+    const path = normalize(file);
+    if (path === scanner.pagesDir || path.startsWith(scanner.pagesDir + sep)) {
       pending = pending.then(check);
     }
   });

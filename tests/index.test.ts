@@ -53,7 +53,10 @@ const sites = {
   ui: { page: "/ui/", assets: "/ui/assets/", image: "/ui/logo.svg" },
 };
 
-function fixture(name: keyof typeof sites, { options = "", plugin = "", styled = false } = {}) {
+function fixture(
+  name: keyof typeof sites,
+  { options = "", plugin = "", styled = false, trailingSlash = true } = {},
+) {
   const { page, image } = sites[name];
   const cwd = consumer();
   for (const dependency of [
@@ -85,7 +88,7 @@ function fixture(name: keyof typeof sites, { options = "", plugin = "", styled =
       import { app } from "./app";
       export default defineConfig({
         cloudflare: { ...app.cloudflare, workers_dev: false },
-        routing: { typedRoutes: true, trailingSlash: true },
+        routing: { typedRoutes: true, trailingSlash: ${trailingSlash} },
       });`,
   );
   file(
@@ -131,6 +134,7 @@ function rejectedBuild(cwd: string, ...details: string[]) {
   expect(result.status).not.toBe(0);
   const log = result.stdout + result.stderr;
   for (const detail of details) expect(log).toContain(detail);
+  return log;
 }
 
 test("website rejects public files claimed by ui", () => {
@@ -327,19 +331,30 @@ test("website builds fail explicitly without the supported Void page adapter", (
     export default { plugins: [app.plugin] };`,
   );
   file("index.html", "<title>Website</title>");
-  const build = spawnSync("vp", ["build"], { cwd, encoding: "utf8" });
-  expect(build.status).toBe(1);
-  expect(build.stderr).toContain("website");
-  expect(build.stderr).toContain("Void page discovery");
-  expect(build.stderr).toContain("voidReact()");
+  rejectedBuild(cwd, "website", "Void page discovery", "voidReact()");
 }, 60_000);
 
-test.each([
-  { name: "website", page: "/", conflict: "ui/detail", owned: "uikit" },
-  { name: "ui", page: "/ui/", conflict: "about", owned: "ui/about" },
-] as const)(
+test("website rejects the bare UI namespace without trailing slashes", () => {
+  const { cwd, file } = fixture("website", { trailingSlash: false });
+  file("pages/ui.tsx", component);
+  expect(rejectedBuild(cwd, "pages/ui.tsx", "owned by ui")).toMatch(/\s\/ui\b(?!\/)/);
+}, 60_000);
+
+const cases = [
+  {
+    name: "website",
+    owned: "uikit",
+    dev: "ui/detail",
+    prod: "ui/index",
+    path: "/ui/",
+    owner: "ui",
+  },
+  { name: "ui", owned: "ui/about", dev: "about", prod: "about", path: "/about/", owner: "website" },
+] as const;
+
+test.each(cases)(
   "$name updates page diagnostics on a running dev server",
-  async ({ name, conflict, owned }) => {
+  async ({ name, dev: conflict, owned }) => {
     const { cwd, file } = fixture(name);
     const source = `pages/${conflict}.dev.tsx`;
     file(source, component);
@@ -389,25 +404,17 @@ test.each([
   60_000,
 );
 
-test.each([
-  { name: "website", page: "/", conflict: "ui/index", path: "/ui/", owner: "ui" },
-  { name: "ui", page: "/ui/", conflict: "about", path: "/about/", owner: "website" },
-] as const)(
+test.each(cases)(
   "$name blocks misplaced pages and builds after correction",
-  ({ name, conflict, path, owner }) => {
+  ({ name, prod: conflict, owned, path, owner }) => {
     const { cwd, file } = fixture(name);
     const source = `pages/${conflict}.prod.tsx`;
     file(source, component);
-    const build = spawnSync("vp", ["build"], { cwd, encoding: "utf8" });
-    expect(build.status).toBe(1);
-    for (const detail of [source, path, name, `owned by ${owner}`, "Move"]) {
-      expect(build.stderr).toContain(detail);
-    }
+    rejectedBuild(cwd, source, path, name, `owned by ${owner}`, "Move");
     rmSync(join(cwd, source));
     file(`pages/${conflict}.dev.tsx`, component);
-    file(name === "website" ? "pages/uikit.tsx" : "pages/ui/about.tsx", component);
+    file(`pages/${owned}.tsx`, component);
     execFileSync("vp", ["build"], { cwd });
   },
   60_000,
 );
-
