@@ -1,6 +1,6 @@
 {
   "name": "@hvn-oss/routing",
-  "version": "0.0.0",
+  "version": "0.0.1",
   "description": "Distribution verification for the hvn-oss.com routing package.",
   "homepage": "https://github.com/hvn-oss/routing#readme",
   "bugs": {
