@@ -1,4 +1,4 @@
-import { registry } from "./registry.ts";
+import { assetsDirectory, registry } from "./registry.ts";
 
 const domain = "hvn-oss.com";
 
@@ -12,7 +12,7 @@ export function application(name: keyof typeof registry) {
           { pattern: domain + path, zone_name: domain },
           { pattern: `${domain}${path}/*`, zone_name: domain },
         ];
-  const assetsDir = path === "/" ? "assets" : `${path.slice(1)}/assets`;
+  const assetsDir = assetsDirectory(path);
   return {
     cloudflare: { name: worker, routes },
     plugin: {

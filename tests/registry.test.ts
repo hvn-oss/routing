@@ -6,6 +6,7 @@ const docs = { worker: "docs", path: "/docs" };
 
 test.each<Record<string, typeof root>>([
   { docs },
+  { root, docs: { worker: "docs", path: "/assets" } },
   { root, docs: { ...docs, path: "/" } },
   { root, docs, other: { worker: "other", path: "/docs" } },
   { root, docs, other: { worker: "docs", path: "/other" } },
